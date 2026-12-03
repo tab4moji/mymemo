@@ -9,14 +9,16 @@
 html,body{margin:0;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none;background:#10151c;color:#e8edf3;font-family:"Hiragino Sans","Yu Gothic","Meiryo",sans-serif;font-size:14px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #app{display:flex;height:100%;height:100dvh;gap:0;padding-bottom:env(safe-area-inset-bottom)}
 #main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;background:#0b0f14}
-#hud{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#171d26;border-bottom:1px solid #2a3442;flex:none;flex-wrap:wrap}
-#score{display:flex;align-items:center;gap:6px;font-weight:700;font-size:17px;background:#0f141b;border-radius:8px;padding:3px 10px;flex:none}
+#hud{display:flex;align-items:center;gap:8px;padding:0 10px;height:44px;background:#171d26;border-bottom:1px solid #2a3442;flex:none;flex-wrap:nowrap;overflow:hidden}
+#score{display:flex;align-items:center;gap:6px;font-weight:700;font-size:17px;background:#0f141b;border-radius:8px;padding:3px 10px;flex:none;white-space:nowrap}
 .tA{color:#5aa0ff}.tB{color:#ff6b6b}
-#turninfo{font-size:12px;color:#9fb0c3;flex:1;min-width:110px}
-#phase{font-weight:700;font-size:12px;padding:4px 9px;border-radius:6px;background:#233044;flex:none}
-#mobLogBtn{display:none;align-items:center;padding:4px 8px;font-size:11px;flex:none}
+#turninfo{font-size:12px;color:#9fb0c3;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#phase{font-weight:700;font-size:12px;padding:4px 9px;border-radius:6px;background:#233044;flex:none;white-space:nowrap}
+#mobLogBtn{display:none;align-items:center;padding:4px 8px;font-size:11px;flex:none;white-space:nowrap}
 #board-wrap{flex:1;position:relative;min-width:0;min-height:0;background:#0b0f14}
 #cv{position:absolute;left:0;top:0;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
+#resetAll{position:absolute;left:10px;top:8px;z-index:5;display:none;padding:5px 12px;font-size:12px;background:rgba(71,43,48,.92);color:#ffb4b4;border:1px solid rgba(255,180,180,.35);border-radius:8px;cursor:pointer}
+#resetAll:hover{background:#64363d}
 #actmenu{position:absolute;display:none;flex-direction:column;gap:4px;z-index:5;background:rgba(10,14,20,.88);padding:4px;border-radius:10px;transform:translate(-50%,-50%);border:1px solid #fff3;box-shadow:0 4px 12px rgba(0,0,0,.45)}
 #actmenu .row{display:flex;gap:4px}
 #actmenu .btn{padding:5px 10px;font-size:12px;white-space:nowrap}
@@ -27,7 +29,7 @@ html,body{margin:0;height:100%;height:100dvh;overflow:hidden;overscroll-behavior
 #banner.steal{background:#9b2c2c}
 #banner.save{background:#2b6cb0}
 #banner.beat{background:#2f7d4a}
-#dock{flex:none;background:#171d26;border-top:1px solid #2a3442;padding:6px 8px;display:flex;flex-direction:column;gap:5px}
+#dock{flex:none;height:68px;background:#171d26;border-top:1px solid #2a3442;padding:6px 8px;display:flex;flex-direction:column;justify-content:center;gap:4px}
 #dock>*{width:100%;max-width:560px;margin:0 auto}
 #side{width:310px;max-width:36%;background:#171d26;border-left:1px solid #2a3442;display:flex;flex-direction:column;padding:10px;gap:8px;overflow-y:auto}
 .sec{background:#0f141b;border-radius:8px;padding:5px 6px}
@@ -53,7 +55,7 @@ button{font-family:inherit;touch-action:manipulation;user-select:none;-webkit-us
 .btn.rstbtn:hover{background:#64363d}
 #acts{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:5px}
 #acts .btn{min-height:36px;padding:6px 4px;font-size:13px;white-space:nowrap;text-align:center}
-#hint{font-size:11px;color:#c7d3e0;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+#hint{font-size:11px;color:#c7d3e0;line-height:16px;height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 #dbg{width:100%;height:220px;background:#080b10;color:#9fe6b0;border:1px solid #2a3442;border-radius:6px;font:11px/1.45 Consolas,monospace;resize:vertical;white-space:pre;overflow:auto}
 #dbgbox{flex:none}
 #log{flex:1;min-height:100px;overflow-y:auto;font-size:12px;line-height:1.5;color:#c7d3e0;background:#0f141b;border-radius:8px;padding:6px 8px}
@@ -84,7 +86,7 @@ details li{margin:2px 0}
 .big{font-size:15px;padding:12px 28px}
 @media (max-width:760px){
   #mobLogBtn{display:inline-flex}
-  #hud{padding:5px 8px;gap:6px}
+  #hud{padding:0 8px;gap:6px}
   #score{font-size:15px;padding:2px 8px}
   #turninfo{font-size:11px}
   #phase{font-size:11px;padding:3px 7px}
@@ -106,9 +108,9 @@ details li{margin:2px 0}
       <div id="phase">準備中</div>
       <button class="btn" id="mobLogBtn">デバッグ</button>
     </div>
-    <div id="board-wrap"><canvas id="cv"></canvas><div id="banner"></div><div id="actmenu"></div></div>
+    <div id="board-wrap"><canvas id="cv"></canvas><button id="resetAll">やりなおし</button><div id="banner"></div><div id="actmenu"></div></div>
     <div id="dock">
-      <button class="btn primary" id="confirm" style="display:none">この作戦で決定</button>
+      <button class="btn primary" id="confirm" style="visibility:hidden">この作戦で決定</button>
       <div id="hint"></div>
     </div>
   </div>
@@ -538,7 +540,7 @@ async function startGame(){
       await cover(0); Object.assign(plans, await plotPhase(0));
       await cover(1); Object.assign(plans, await plotPhase(1));
     }
-    U.mode = 'resolve'; U.reach = null; $('confirm').style.display = 'none';
+    U.mode = 'resolve'; U.reach = null; $('confirm').style.visibility = 'hidden'; $('resetAll').style.display = 'none';
     setPhase('実行中…'); $('hint').textContent = '';
     resolving = true; curStep = 0;
     dbgState('TURN START'); dbgPlans(plans);
@@ -620,7 +622,7 @@ function placementPhase(team){
     const kicker = G.ball.holder;
     U.sel = team * TS + (team * TS + 1 === kicker ? 2 : 1);
     setPhase(`${NAME[team]}チーム:試合前の配置`, team);
-    $('confirm').style.display = ''; $('confirm').textContent = 'キックオフ';
+    $('confirm').style.visibility = 'visible'; $('confirm').textContent = 'キックオフ'; $('resetAll').style.display = 'none';
     renderPlace();
     placeResolve = () => {
       for (const p of G.players) if (p.team === team) {
@@ -661,16 +663,24 @@ function plotPhase(team){
     const firstNonHolder = G.players.find(p => p.team === team && !p.gk && p !== h);
     U.sel = firstNonHolder ? firstNonHolder.id : team * TS + 1;
     setPhase(`${NAME[team]}チーム:作戦入力`, team);
-    $('confirm').style.display = '';
+    $('confirm').style.visibility = 'visible'; $('resetAll').style.display = 'block';
     renderPanel();
     plotResolve = () => {
-      U.hl = [];
+      U.hl = []; $('resetAll').style.display = 'none';
       const out = {};
       for (const id in U.plans) { const pl = U.plans[id]; out[id] = { path: pl.path.slice(), dest: pl.path.length ? pl.path[pl.path.length - 1] : null, action: pl.action, target: pl.target, kickAt: pl.kickAt }; }
       res(out);
     };
   });
 }
+$('resetAll').onclick = () => {
+  if (U.mode !== 'plot' || !G) return;
+  const h = E.holderOf(G);
+  for (const p of G.players) if (p.team === U.team) U.plans[p.id] = { path: [], action: (h === p ? 'dribble' : null), target: null, kickAt: null };
+  const firstNonHolder = G.players.find(p => p.team === U.team && !p.gk && p !== h);
+  U.sel = firstNonHolder ? firstNonHolder.id : U.team * TS + 1;
+  renderPanel();
+};
 $('confirm').onclick = () => {
   if (U.mode === 'place') { const f = placeResolve; placeResolve = null; if (f) f(); return; }
   if (U.mode !== 'plot') return;
