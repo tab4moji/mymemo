@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ヘックス・ミニサッカー</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none;background:#10151c;color:#e8edf3;font-family:"Hiragino Sans","Yu Gothic","Meiryo",sans-serif;font-size:14px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#app{display:flex;height:100%;height:100dvh;gap:0;padding-bottom:env(safe-area-inset-bottom)}
+#main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;background:#0b0f14}
+#hud{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#171d26;border-bottom:1px solid #2a3442;flex:none;flex-wrap:wrap}
+#score{display:flex;align-items:center;gap:6px;font-weight:700;font-size:17px;background:#0f141b;border-radius:8px;padding:3px 10px;flex:none}
+.tA{color:#5aa0ff}.tB{color:#ff6b6b}
+#turninfo{font-size:12px;color:#9fb0c3;flex:1;min-width:110px}
+#phase{font-weight:700;font-size:12px;padding:4px 9px;border-radius:6px;background:#233044;flex:none}
+#mobLogBtn{display:none;align-items:center;padding:4px 8px;font-size:11px;flex:none}
+#board-wrap{flex:1;position:relative;min-width:0;min-height:0;background:#0b0f14}
+#cv{position:absolute;left:0;top:0;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
+#actmenu{position:absolute;display:none;flex-direction:column;gap:4px;z-index:5;background:rgba(10,14,20,.88);padding:4px;border-radius:10px;transform:translate(-50%,-50%);border:1px solid #fff3;box-shadow:0 4px 12px rgba(0,0,0,.45)}
+#actmenu .row{display:flex;gap:4px}
+#actmenu .btn{padding:5px 10px;font-size:12px;white-space:nowrap}
+#actmenu .rstbtn{padding:3px 10px;font-size:11px;width:100%}
+#banner{position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:7px 16px;border-radius:999px;background:rgba(0,0,0,.78);font-size:15px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .15s;white-space:nowrap;max-width:96%;overflow:hidden;text-overflow:ellipsis;border:2px solid #fff3;z-index:6}
+#banner.show{opacity:1}
+#banner.goal{background:#c28b00;font-size:20px}
+#banner.steal{background:#9b2c2c}
+#banner.save{background:#2b6cb0}
+#banner.beat{background:#2f7d4a}
+#dock{flex:none;background:#171d26;border-top:1px solid #2a3442;padding:6px 8px;display:flex;flex-direction:column;gap:5px}
+#dock>*{width:100%;max-width:560px;margin:0 auto}
+#side{width:310px;max-width:36%;background:#171d26;border-left:1px solid #2a3442;display:flex;flex-direction:column;padding:10px;gap:8px;overflow-y:auto}
+.sec{background:#0f141b;border-radius:8px;padding:5px 6px}
+.sec h4{margin:0 0 6px;font-size:12px;color:#9fb0c3;font-weight:600}
+.chips{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.chip{background:#223046;border:2px solid transparent;color:#e8edf3;border-radius:8px;padding:4px 2px;cursor:pointer;text-align:center;font-size:12px;line-height:1.25;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.chip.sel{border-color:#ffd54a;background:#443b18;box-shadow:0 0 0 2px rgba(255,213,74,.35)}
+.chip.sel b{color:#ffe270}
+.chip .st{font-size:10px;color:#9fb0c3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.ok .st{color:#7be29b}
+.chip .pc-only{display:none}
+.btnrow{display:flex;flex-wrap:wrap;gap:6px}
+button{font-family:inherit;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.btn{background:#2b3a52;color:#e8edf3;border:2px solid transparent;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:13px}
+.btn:hover{background:#38507a}
+.btn.on{border-color:#ffd54a;background:#3b4f72}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.primary{background:#2f9e5b;font-weight:700;padding:8px;width:100%;font-size:14px}
+.btn.primary:hover{background:#38b86a}
+.btn.okbtn{background:#2f9e5b;font-weight:700}
+.btn.okbtn:hover{background:#38b86a}
+.btn.rstbtn{background:#472b30;color:#ffb4b4}
+.btn.rstbtn:hover{background:#64363d}
+#acts{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:5px}
+#acts .btn{min-height:36px;padding:6px 4px;font-size:13px;white-space:nowrap;text-align:center}
+#hint{font-size:11px;color:#c7d3e0;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+#dbg{width:100%;height:220px;background:#080b10;color:#9fe6b0;border:1px solid #2a3442;border-radius:6px;font:11px/1.45 Consolas,monospace;resize:vertical;white-space:pre;overflow:auto}
+#dbgbox{flex:none}
+#log{flex:1;min-height:100px;overflow-y:auto;font-size:12px;line-height:1.5;color:#c7d3e0;background:#0f141b;border-radius:8px;padding:6px 8px}
+#log div{border-bottom:1px dashed #2a3442;padding:1px 0}
+#log .goal{color:#ffd54a;font-weight:700}
+#log .steal{color:#ff9a9a}
+#log .blk{color:#ffb74d}
+#log .turn{color:#7fb2ff;margin-top:4px}
+#overlay{position:fixed;inset:0;background:rgba(5,8,12,.78);display:none;align-items:center;justify-content:center;z-index:10;padding:10px}
+#overlay.show{display:flex}
+#modal{background:#171d26;border:1px solid #34445a;border-radius:14px;padding:18px 20px;max-width:760px;width:100%;max-height:94dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#modal h2{margin:0 0 10px;font-size:20px}
+#modal h3{margin:0 0 6px;font-size:15px}
+.cols{display:flex;gap:14px;flex-wrap:wrap}
+.cols>div{flex:1;min-width:230px;background:#0f141b;border-radius:10px;padding:10px}
+.prow{display:flex;align-items:center;gap:8px;margin:5px 0}
+.prow .nm{width:56px}
+.prow .val{width:28px;text-align:center;font-weight:700;font-size:16px}
+.prow .bar{flex:1;height:8px;background:#26364b;border-radius:4px;overflow:hidden}
+.prow .bar i{display:block;height:100%;background:#5aa0ff}
+.tB-col .prow .bar i{background:#ff6b6b}
+.sm{padding:2px 10px}
+details{margin:10px 0;font-size:12.5px;line-height:1.65;color:#c7d3e0}
+details summary{cursor:pointer;color:#ffd54a;font-weight:600}
+details li{margin:2px 0}
+.modes{display:flex;flex-wrap:wrap;gap:8px 16px}
+.modes label{cursor:pointer}
+.big{font-size:15px;padding:12px 28px}
+@media (max-width:760px){
+  #mobLogBtn{display:inline-flex}
+  #hud{padding:5px 8px;gap:6px}
+  #score{font-size:15px;padding:2px 8px}
+  #turninfo{font-size:11px}
+  #phase{font-size:11px;padding:3px 7px}
+  #banner{top:8px;padding:6px 12px;font-size:13px}
+  #banner.goal{font-size:18px}
+  #side{display:none;position:fixed;left:0;right:0;bottom:0;top:44px;width:auto;max-width:none;border-left:none;border-top:1px solid #2a3442;z-index:8}
+  #side.open{display:flex}
+  #modal{padding:14px 12px}
+  .prow .sm{min-width:36px;min-height:34px;font-size:16px;padding:2px 8px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="main">
+    <div id="hud">
+      <div id="score"><span class="tA">青 <span id="sA">0</span></span><span style="font-size:12px;color:#9fb0c3">-</span><span class="tB"><span id="sB">0</span> 赤</span></div>
+      <div id="turninfo"></div>
+      <div id="phase">準備中</div>
+      <button class="btn" id="mobLogBtn">デバッグ</button>
+    </div>
+    <div id="board-wrap"><canvas id="cv"></canvas><div id="banner"></div><div id="actmenu"></div></div>
+    <div id="dock">
+      <button class="btn primary" id="confirm" style="display:none">この作戦で決定</button>
+      <div id="hint"></div>
+    </div>
+  </div>
+  <div id="side">
+    <label style="font-size:12px;color:#9fb0c3;cursor:pointer"><input type="checkbox" id="chkNo" checked> マス番号を表示 (列,行) [Dキー]</label>
+    <div id="log"></div>
+    <div class="sec" id="dbgbox"><h4>システム行動ログ(デバッグ用) <button class="btn sm" id="dbgCopy">コピー</button> <button class="btn sm" id="dbgClr">クリア</button></h4><textarea id="dbg" readonly spellcheck="false"></textarea></div>
+  </div>
+</div>
+<div id="overlay"><div id="modal"></div></div>
+
+<script src="engine.js"></script>
+<script>
+(function(){
+'use strict';
+const E = Engine, C = E.C, ACT = E.ACTION_JP;
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), wrap = $('board-wrap');
+const COL = ['#3b82f6', '#ef4444'], NAME = ['青', '赤'];
+
+let G = null, mode = 'cpu';
+const TS = E.C.TEAM_SIZE;
+const U = { mode: 'idle', team: 0, plans: {}, sel: null, hover: null, hl: [], reach: null, reachKind: 'move' };
+let showNo = true, anim = null, curBall = null, curStep = 0, S = 20, offX = 0, offY = 0, dpr = 1, resolving = false;
+
+/* ---------- レイアウト/座標 ---------- */
+function layout(){
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  dpr = window.devicePixelRatio || 1;
+  cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  const sw = w / (Math.sqrt(3) * C.COLS + .4), sh = h / (1.5 * (C.ROWS + 2) + .5 + .4);
+  S = Math.max(8, Math.min(sw, sh));
+  offX = (w - Math.sqrt(3) * S * C.COLS) / 2; offY = (h - (1.5 * (C.ROWS + 2) + .5) * S) / 2;
+  draw();
+}
+const px = (c, r) => ({ x: offX + Math.sqrt(3) * S * (c + .5 * (r & 1) + .5), y: offY + S + 1.5 * S * (r + 1) });
+function cellAt(ev, isTouch){
+  const rc = cv.getBoundingClientRect(), x = ev.clientX - rc.left, y = ev.clientY - rc.top;
+  let best = null, bd = S * (isTouch ? 1.12 : .95);
+  for (let r = -1; r <= C.ROWS; r++) for (let c = 0; c < C.COLS; c++) {
+    if (!E.cellKind(c, r)) continue;
+    const p = px(c, r), d = Math.hypot(p.x - x, p.y - y);
+    if (d < bd) { bd = d; best = { col: c, row: r }; }
+  }
+  return best;
+}
+const key = c => c.col + ',' + c.row;
+
+/* ---------- 描画 ---------- */
+function hexPath(cx, cy, s){
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) { const a = Math.PI / 180 * (60 * i - 30); const x = cx + s * Math.cos(a), y = cy + s * Math.sin(a); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+  ctx.closePath();
+}
+function pPix(p){
+  const cur = px(p.col, p.row);
+  if (anim && anim.prev[p.id]) {
+    const blk = anim.blocked && anim.blocked[p.id];
+    if (blk) {
+      const k = Math.sin(anim.t * Math.PI) * .32;
+      return { x: cur.x + (blk.to.x - cur.x) * k, y: cur.y + (blk.to.y - cur.y) * k };
+    }
+    const a = anim.prev[p.id], t = ease(anim.t);
+    return { x: a.x + (cur.x - a.x) * t, y: a.y + (cur.y - a.y) * t };
+  }
+  return cur;
+}
+const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+function descPix(d){ const a = px(d.a.col, d.a.row), b = px(d.b.col, d.b.row); return { x: a.x + (b.x - a.x) * d.f, y: a.y + (b.y - a.y) * d.f, held: d.held }; }
+function ballPix(){
+  if (!G) return null;
+  if (anim) { const a = descPix(anim.bp), b = descPix(anim.bc), t = ease(anim.t); return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, held: anim.bc.held }; }
+  return descPix(curBall || E.ballDesc(G, 99));
+}
+// ゴール直前のマス(上下の端の行の 1〜4列)は明るい緑
+const isFront = (c, r) => (r === 0 || r === C.ROWS - 1) && c >= 1 && c <= 4;
+function draw(){
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = '#0b0f14'; ctx.fillRect(0, 0, cv.width, cv.height);
+  for (let r = -1; r <= C.ROWS; r++) for (let c = 0; c < C.COLS; c++) {
+    const k = E.cellKind(c, r); if (!k) continue;
+    const p = px(c, r);
+    hexPath(p.x, p.y, S * .97);
+    if (k === 'f') ctx.fillStyle = isFront(c, r) ? '#7dff5c' : ((r >> 1) % 2 ? '#2f8a3f' : '#38a049');
+    else ctx.fillStyle = '#dfe6ee';
+    ctx.fill();
+    ctx.strokeStyle = k === 'f' ? 'rgba(255,255,255,.2)' : '#8896a8'; ctx.lineWidth = 1; ctx.stroke();
+    if (showNo) { ctx.fillStyle = k === 'f' ? (isFront(c, r) ? 'rgba(0,50,0,.8)' : 'rgba(255,255,255,.75)') : '#334'; ctx.font = `${S * .3}px monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(c + ',' + r, p.x, p.y + (k === 'f' ? S * .0 : S * .5)); }
+    if (k !== 'f') { ctx.fillStyle = k === 'g0' ? '#3b82f6' : '#ef4444'; ctx.font = `700 ${S*.45}px sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('G', p.x, p.y); }
+  }
+  // センターライン
+  { const a = px(0, Math.floor(C.ROWS / 2)), y = C.ROWS % 2 ? a.y : (a.y + px(0, C.ROWS / 2 - 1).y) / 2; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(offX, y); ctx.lineTo(offX + Math.sqrt(3) * S * C.COLS, y); ctx.stroke(); }
+  // 選択中の選手と移動/射程範囲以外を薄暗くする
+  if ((U.mode === 'plot' || U.mode === 'place') && G && U.sel != null) {
+    const sp = G.players[U.sel], spl = U.plans && U.plans[U.sel];
+    const bright = new Set();
+    if (sp) bright.add(key(sp));
+    if (U.reach) for (const k of U.reach) bright.add(k);
+    if (spl) {
+      for (const c of spl.path) bright.add(key(c));
+      if (spl.target) bright.add(key(spl.target));
+      if (U.mode === 'plot' && isKick(sp, spl)) {
+        const ks = (spl.kickAt || 0) + 1;
+        for (const q of G.players) if (q.team === U.team && q.id !== sp.id) bright.add(key(posAtStep(q, ks)));
+      }
+    }
+    ctx.fillStyle = 'rgba(0,0,0,.38)';
+    for (let r = -1; r <= C.ROWS; r++) for (let c = 0; c < C.COLS; c++) {
+      if (!E.cellKind(c, r) || bright.has(c + ',' + r)) continue;
+      const p = px(c, r); hexPath(p.x, p.y, S * .99); ctx.fill();
+    }
+  }
+  // 射程/移動範囲
+  if (U.reach) {
+    for (const k of U.reach) {
+      const [c, r] = k.split(',').map(Number), p = px(c, r);
+      hexPath(p.x, p.y, S * .97);
+      const isGoal = U.reachKind === 'kick' && E.isGoalCellOf(1 - U.team, c, r);
+      ctx.fillStyle = U.reachKind === 'kick' ? (isGoal ? 'rgba(255,90,90,.45)' : 'rgba(90,160,255,.38)') : 'rgba(255,255,255,.28)';
+      ctx.fill();
+    }
+  }
+  if (U.hover && (U.mode === 'plot' || U.mode === 'place')) { const p = px(U.hover.col, U.hover.row); hexPath(p.x, p.y, S * .97); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke(); }
+  // 作戦の矢印 / 実行中の次移動先矢印
+  if (U.mode === 'plot' && G) drawPlans();
+  if (U.mode === 'resolve' && G) drawResolveArrows();
+  if (!G) return;
+  // 選手(選択中選手を最前面に)
+  for (const p of G.players) if (p.id !== U.sel) drawPlayer(p);
+  if (U.sel != null && G.players[U.sel]) drawPlayer(G.players[U.sel]);
+  if (U.mode === 'plot' && G) drawKickGhosts();
+  const bp = ballPix();
+  if (bp) drawBall(bp);
+  if (U.mode === 'resolve' && anim && anim.blocked) drawBlockedMarks();
+  if (U.mode === 'resolve' && curStep > 0) drawStepClock();
+  placeMenu();
+}
+function drawStepClock(){
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  const r = Math.max(24, Math.min(38, Math.min(w, h) * .085));
+  const cx = 12 + r, cy = h - 12 - r;
+  const prog = (anim && anim.isStep) ? (curStep - 1 + anim.t) / C.STEPS : curStep / C.STEPS;
+  const startAng = -Math.PI / 2;
+  const handAng = startAng + prog * Math.PI * 2;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(12,18,26,.86)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r - 2, startAng, handAng); ctx.closePath();
+  ctx.fillStyle = 'rgba(255,213,74,.22)'; ctx.fill();
+  for (let i = 1; i <= C.STEPS; i++) {
+    const a = startAng + (i / C.STEPS) * Math.PI * 2;
+    const on = i <= curStep, cur = i === curStep;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (r - 5), cy + Math.sin(a) * (r - 5));
+    ctx.lineTo(cx + Math.cos(a) * (r - 1.5), cy + Math.sin(a) * (r - 1.5));
+    ctx.strokeStyle = cur ? '#ffd54a' : (on ? 'rgba(255,213,74,.7)' : 'rgba(255,255,255,.35)');
+    ctx.lineWidth = cur ? 2.5 : 1.5; ctx.stroke();
+    const nr = r * .72;
+    ctx.fillStyle = cur ? '#ffd54a' : (on ? '#e8edf3' : 'rgba(255,255,255,.45)');
+    ctx.font = `${cur ? '800' : '600'} ${Math.max(9, r * .28)}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(i, cx + Math.cos(a) * nr, cy + Math.sin(a) * nr);
+  }
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(handAng) * (r * .56), cy + Math.sin(handAng) * (r * .56));
+  ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 3.2, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.restore();
+}
+function arrow(a, b, color, dash){
+  ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = Math.max(2, S * .14);
+  if (dash) ctx.setLineDash([S * .3, S * .22]);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), h = S * .42;
+  ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - h * Math.cos(ang - .45), b.y - h * Math.sin(ang - .45)); ctx.lineTo(b.x - h * Math.cos(ang + .45), b.y - h * Math.sin(ang + .45)); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function posAtStep(p, step){
+  const pl = U.plans && U.plans[p.id];
+  if (!pl || !pl.path.length) return { col: p.col, row: p.row };
+  const hasKick = isKick(p, pl) && pl.target;
+  let moved = 0;
+  for (let s = 1; s <= step; s++) {
+    if (hasKick && s === (pl.kickAt || 0) + 1) continue;
+    if (moved < pl.path.length) moved++;
+  }
+  return moved ? pl.path[moved - 1] : { col: p.col, row: p.row };
+}
+function drawKickGhosts(){
+  if (U.sel == null) return;
+  const sp = G.players[U.sel], spl = U.plans[U.sel];
+  if (!sp || !isKick(sp, spl)) return;
+  const ks = (spl.kickAt || 0) + 1;
+  const R = S * .58;
+  for (const q of G.players) {
+    if (q.team !== U.team || q.id === sp.id) continue;
+    const gp = posAtStep(q, ks), pt = px(gp.col, gp.row);
+    const inReach = !!(U.reach && U.reach.has(key(gp)));
+    const isTgt = !!(spl.target && spl.target.col === gp.col && spl.target.row === gp.row);
+    const isHov = !!(isAim(sp, spl) && U.hover && U.hover.col === gp.col && U.hover.row === gp.row && inReach);
+    ctx.save();
+    // ゴースト本体
+    ctx.beginPath(); ctx.arc(pt.x, pt.y, R, 0, Math.PI * 2);
+    ctx.fillStyle = COL[q.team]; ctx.globalAlpha = (isTgt || isHov) ? .85 : .52; ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = (isTgt || isHov || inReach) ? '#7be29b' : '#ffd54a';
+    ctx.lineWidth = (isTgt || isHov) ? 3 : 2; ctx.stroke();
+    ctx.setLineDash([]);
+    // 背番号
+    ctx.fillStyle = '#fff'; ctx.font = `700 ${S * .55}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(q.gk ? 'G' : q.idx, pt.x, pt.y + .5);
+    // ステップ / 受け手ラベル
+    const lbl = (isTgt || isHov) ? `→${q.gk ? 'GK' : q.idx} (S${ks})` : `S${ks}`;
+    const ly = pt.y + R + S * .38;
+    ctx.font = `700 ${Math.max(10, S * .36)}px sans-serif`;
+    const tw = ctx.measureText(lbl).width + 8, th = Math.max(14, S * .48);
+    ctx.fillStyle = (isTgt || isHov) ? '#1f7a44' : 'rgba(12,18,26,.85)';
+    ctx.beginPath(); ctx.roundRect(pt.x - tw / 2, ly - th / 2, tw, th, 6); ctx.fill();
+    ctx.strokeStyle = (isTgt || isHov || inReach) ? '#7be29b' : '#ffd54a'; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = (isTgt || isHov || inReach) ? '#b7f7c9' : '#ffe066';
+    ctx.fillText(lbl, pt.x, ly + .5);
+    ctx.restore();
+  }
+}
+function drawPlans(){
+  for (const p of G.players) {
+    if (p.team !== U.team) continue;
+    const pl = U.plans[p.id]; if (!pl) continue;
+    const isSel = U.sel === p.id;
+    const isH = G.ball.mode === 'held' && G.ball.holder === p.id;
+    ctx.save();
+    if (!isSel) ctx.globalAlpha = .72;
+    let prev = px(p.col, p.row), prevCell = { col: p.col, row: p.row };
+    // 同じマスに連続してSTAYした場合のステップ範囲をまとめる
+    const groups = [];
+    pl.path.forEach((c, i) => {
+      const stepNo = pl.kickAt != null && pl.target && i >= pl.kickAt ? i + 2 : i + 1;
+      const last = groups[groups.length - 1];
+      if (last && last.col === c.col && last.row === c.row) { last.to = stepNo; last.isLast = (i === pl.path.length - 1); }
+      else groups.push({ col: c.col, row: c.row, from: stepNo, to: stepNo, isLast: i === pl.path.length - 1, stayFromStart: i === 0 && c.col === p.col && c.row === p.row });
+    });
+    for (const g of groups) {
+      const b = px(g.col, g.row);
+      if (g.col !== prevCell.col || g.row !== prevCell.row) arrow(prev, b, isSel ? '#ffe066' : (isH ? '#ffd54a' : '#e2e8f0'));
+      if (g.isLast) {
+        ctx.beginPath(); ctx.arc(b.x, b.y, S * .46, 0, Math.PI * 2);
+        ctx.strokeStyle = isSel ? '#ffe066' : 'rgba(255,255,255,.75)'; ctx.lineWidth = 2; ctx.stroke();
+      }
+      const txt = g.from !== g.to ? `${g.from}-${g.to}` : (g.isLast ? `${g.from}〜` : `${g.from}`);
+      const br = S * (g.isLast || g.from !== g.to ? .38 : .29);
+      ctx.beginPath(); ctx.arc(b.x, b.y, br, 0, Math.PI * 2);
+      ctx.fillStyle = isSel ? (g.isLast ? '#ffe066' : '#fff') : (g.isLast ? '#e8edf3' : '#cbd5e1');
+      ctx.fill();
+      ctx.strokeStyle = '#10151c'; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.fillStyle = '#10151c';
+      ctx.font = `800 ${S * (txt.length >= 3 ? .29 : .34)}px sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, b.x, b.y + .5);
+      prev = b; prevCell = g;
+    }
+    if (pl.target && pl.action === 'kick') {
+      const kp = kickPos(p, pl), kq = px(kp.col, kp.row);
+      const t = px(pl.target.col, pl.target.row);
+      const isShot = E.isGoalCellOf(1 - p.team, pl.target.col, pl.target.row);
+      arrow(kq, t, isShot ? '#ff5a5a' : '#6fb1ff', true);
+      const ks = (pl.kickAt || 0) + 1;
+      const recv = !isShot && G.players.find(q => q.team === U.team && q.id !== p.id && key(posAtStep(q, ks)) === key(pl.target));
+      const tag = isShot ? `S${ks} ⚽` : (recv ? `S${ks} →${recv.gk ? 'GK' : recv.idx}` : `S${ks}`);
+      ctx.font = `700 ${S * .42}px sans-serif`;
+      const tw = ctx.measureText(tag).width + 10, th = S * .56, ty = t.y - S * .82;
+      ctx.fillStyle = isShot ? 'rgba(180,35,35,.9)' : (recv ? 'rgba(26,115,62,.9)' : 'rgba(12,18,26,.85)');
+      ctx.beginPath(); ctx.roundRect(t.x - tw / 2, ty - th / 2, tw, th, 6); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(tag, t.x, ty + .5);
+      ctx.beginPath(); ctx.arc(kq.x, kq.y, S * .5, 0, 7); ctx.strokeStyle = isShot ? '#ff5a5a' : '#6fb1ff'; ctx.lineWidth = 3; ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+function drawResolveArrows(){
+  for (const p of G.players) {
+    if (anim && anim.blocked && anim.blocked[p.id]) continue;   // 遮られた選手は専用マークで描画
+    if (p.frozen || !p.path || p.pi >= p.path.length || (p.max != null && p.pi >= p.max)) continue;
+    const nxt = p.path[p.pi];
+    if (nxt.col === p.col && nxt.row === p.row) continue;   // STAYは矢印なし
+    const from = px(p.col, p.row), to = px(nxt.col, nxt.row);
+    arrow(from, to, p.team === 0 ? 'rgba(110,185,255,.85)' : 'rgba(255,125,125,.85)');
+  }
+}
+function drawBlockedMarks(){
+  for (const id in anim.blocked) {
+    const b = anim.blocked[id];
+    arrow(b.from, b.to, '#ff9800', true);
+    const mx = (b.from.x + b.to.x) / 2, my = (b.from.y + b.to.y) / 2, r = S * .38;
+    ctx.save();
+    ctx.beginPath(); ctx.arc(mx, my, r, 0, 7); ctx.fillStyle = '#dc2626'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    const d = r * .46;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, S * .12); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(mx - d, my - d); ctx.lineTo(mx + d, my + d); ctx.moveTo(mx + d, my - d); ctx.lineTo(mx - d, my + d); ctx.stroke();
+    ctx.restore();
+  }
+}
+function remaining(p){
+  const h = G.ball.mode === 'held' ? G.ball.holder : -1;
+  if (U.mode === 'resolve') return Math.max(0, (p.max != null ? p.max : C.RUN) - p.pi);
+  if (U.mode === 'plot' && p.team === U.team && U.plans[p.id]) return moveMax(p) - U.plans[p.id].path.length;
+  return h === p.id ? C.DRIBBLE : (p.gk ? C.GK_MOVE : C.RUN);
+}
+function drawPlayer(p){
+  const q = pPix(p), selecting = (U.mode === 'plot' || U.mode === 'place') && U.sel != null, isSel = selecting && U.sel === p.id, R = S * .68;
+  ctx.save();
+  if (selecting && !isSel) ctx.globalAlpha = .45;
+  if (U.hl.includes(p.id)) { ctx.beginPath(); ctx.arc(q.x, q.y, R + 5 + Math.sin(performance.now() / 120) * 2, 0, 7); ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 3; ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(q.x, q.y, R, 0, 7);
+  ctx.fillStyle = COL[p.team]; ctx.fill();
+  ctx.lineWidth = p.gk ? 3 : 1.5; ctx.strokeStyle = p.gk ? '#ffd54a' : '#fff'; ctx.stroke();
+  if (isSel) { ctx.beginPath(); ctx.arc(q.x, q.y, R + 4, 0, 7); ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 3; ctx.stroke(); }
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${S * .7}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(p.gk ? 'G' : p.idx, q.x, q.y + 1);
+  // 残り行動可能数(頭の上)
+  { const n = remaining(p), ty = q.y - R - S * .45;
+    ctx.beginPath(); ctx.arc(q.x, ty, S * .42, 0, 7); ctx.fillStyle = n > 0 ? '#fff' : '#555'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#000'; ctx.font = `800 ${S * .55}px sans-serif`; ctx.fillText(n, q.x, ty + .5); }
+  ctx.restore();
+}
+function drawBall(b){
+  const x = b.x + (b.held ? -S * .55 : 0), y = b.y + (b.held ? S * .5 : 0);
+  ctx.beginPath(); ctx.arc(x, y, S * .34, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, S * .13, 0, 7); ctx.fillStyle = '#000'; ctx.fill();
+}
+setInterval(() => { if (U.hl.length && !anim) draw(); }, 100);
+window.addEventListener('resize', layout);
+window.addEventListener('orientationchange', () => setTimeout(layout, 120));
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layout()).observe(wrap);
+$('mobLogBtn').onclick = () => {
+  const open = $('side').classList.toggle('open');
+  $('mobLogBtn').classList.toggle('on', open);
+  $('mobLogBtn').textContent = open ? '閉じる' : 'デバッグ';
+};
+
+/* ---------- システム行動ログ ---------- */
+const cs = c => c ? `(${c.col},${c.row})` : '-';
+const pn = p => E.label(p);
+function dbg(t){ const d = $('dbg'); d.value += t + '\n'; d.scrollTop = 1e9; }
+function ballStr(){
+  const b = G.ball;
+  if (b.mode === 'held') { const p = G.players[b.holder]; return `held ${pn(p)}${cs(p)}`; }
+  if (b.mode === 'loose') return `loose ${cs(b.cell)}`;
+  return `flight ${cs(b.from)}->${cs(b.to)} kick@S${b.kickStep} arr@S${b.arr}${b.hdr ? ' header' : ''}${b.shot ? ' shot' : ''}`;
+}
+function dbgState(tag){ dbg(`[T${G.turn}] ${tag} ball=${ballStr()} | ` + G.players.map(p => `${pn(p)}${cs(p)}`).join(' ')); }
+function dbgPlans(plans){
+  dbg(`[T${G.turn}] PLANS`);
+  for (const p of G.players) {
+    const pl = plans[p.id]; if (!pl) continue;
+    const path = (pl.path && pl.path.length) ? pl.path.map(cs).join('>') : (pl.dest ? 'dest' + cs(pl.dest) : 'stay');
+    dbg(`   ${pn(p)}${cs(p)} path=${path}` + (pl.action ? ` act=${pl.action}` : '') + (pl.target ? ` target=${cs(pl.target)} kickStep=S${(pl.kickAt != null ? pl.kickAt : (pl.timing || 1) - 1) + 1}` : ''));
+  }
+}
+$('dbgCopy').onclick = () => { const d = $('dbg'); d.select(); try { navigator.clipboard.writeText(d.value); } catch (e) { document.execCommand('copy'); } $('dbgCopy').textContent = 'コピーした'; setTimeout(() => { $('dbgCopy').textContent = 'コピー'; }, 1200); };
+$('dbgClr').onclick = () => { $('dbg').value = ''; };
+
+/* ---------- ログ/バナー ---------- */
+function log(t, cls){ const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; $('log').appendChild(d); $('log').scrollTop = 1e9; }
+let bannerT = null;
+function banner(t, kind, ms){
+  const b = $('banner'); b.textContent = t; b.className = 'show ' + (kind || '');
+  clearTimeout(bannerT); bannerT = setTimeout(() => { b.className = ''; }, ms || 1400);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function updateScore(){
+  $('sA').textContent = G.score[0]; $('sB').textContent = G.score[1];
+  const h = E.holderOf(G);
+  $('turninfo').textContent = `ターン ${Math.min(G.turn, C.MAX_TURNS)} / ${C.MAX_TURNS}　` + (h ? `ボール: ${E.label(h)}` : 'ボール: こぼれ球');
+}
+function setPhase(t, team){ const p = $('phase'); p.textContent = t; p.style.background = team === 0 ? '#1d3b6e' : team === 1 ? '#6e1d1d' : '#233044'; }
+
+/* ---------- モーダル ---------- */
+function modal(html){ $('modal').innerHTML = html; $('overlay').classList.add('show'); }
+function hideModal(){ $('overlay').classList.remove('show'); }
+
+const RULES = `<details><summary>ルール説明</summary><ul>
+<li><b>プロット方式</b>：両チームが同時に(相手に見えないよう)全員の動きを決め、確定後に7ステップで一斉に実行されます。</li>
+<li><b>移動</b>：<b>行動可能数</b>は、そのターンの最初にボールを持っている選手が3マス、それ以外の選手はキーパーも含めて4マスです(キーパーはゴールを出てコート内も動けます)。途中でボールを受けた選手に、追加の制限はありません。進路は隣のマスを一歩ずつクリックして作ります。頭の上の数字が残り行動可能数です。同じマスには入れません(同じマスを同時に目指した選手は全員そのステップは止まり、止まっている選手のマスにも入れません)。</li>
+<li><b>ボール保持者</b>はドリブルかキックを選びます。選手の近くに出るメニューから「キック」を選べます(キックのステップ以降も歩き続けられます)。進路を一歩ずつ作る途中で「キック」を挿入できます(例:ドリブル→ドリブル→キック→走る)。キックは1ステップを使い、蹴る位置は「そこまで歩いた位置」で、目標マスはその位置から決めます。相手ゴールのマスを目標にすればシュートになります。蹴ったあとも続けて歩けます(蹴る前後あわせて3歩まで)。</li>
+<li><b>行く手を遮る</b>：ボール保持者が次に進むマスに相手選手が立っている(または先にそのマスへ入った)と、<b>ボールがその相手に移ります</b>(読みはありません)。止まっている相手のマス、または同じマスを同時に目指した相手に塞がれます(複数なら番号の小さい相手)。</li>
+<li><b>キック</b>：全選手共通で<b>最大3マス</b>まで飛ばせます。</li>
+<li><b>ボールの飛行</b>：ボールは蹴ったステップのうちに目標の位置へ届き、そのステップで全員が動いたあとの位置で、誰が触れるか(またはゴール/セーブ)が決まります。蹴った本人は自分のキックに触れません。着弾点のマスにいる選手がボールを取ります。誰もいなければこぼれ球になります（隣のマスからは自動で拾いません）。<b>このゲームに乱数はありません</b>(同じ作戦なら必ず同じ結果)。</li>
+<li><b>ボールは選手を飛び越えません</b>：キックは、蹴る位置と目標の間(直線上)にいる最初の選手に当たって止まり、その選手(味方でも相手でも)がボールを持ちます。<b>ただしゴール直前の行(コート上下の端の行)にいる選手だけは飛び越えます</b>。</li>
+<li><b>ダイレクト</b>：ボール保持者以外の選手も「キック」を事前に指定できます。指定ステップ以降で最初にボールを持った時に蹴ります(受けた次のステップ以降)。</li>
+<li><b>パスのタイミング</b>：受け手を着弾ステップに着弾点のマスへ間に合うよう走らせましょう。着弾点に相手がいるとインターセプトされます。</li>
+<li><b>ゴール</b>：相手ゴール(横3マス)にキックすればシュート。キーパーがいないマスに着弾すればゴール、いるマスならセーブです。キーパーはゴールを出てコート内も動けますが、セーブできるのはゴールのマスにいるときだけです。</li>
+<li><b>試合前の配置</b>：キックオフの選手(中央)以外は、試合前に自陣の好きなマスへ配置できます。得点後のキックオフも、この配置から再開します。</li>
+<li>全30ターンで得点の多いチームが勝ち。</li></ul></details>`;
+
+/* ---------- セットアップ ---------- */
+function setupScreen(){
+  modal(`<h2>⚽ ヘックス・ミニサッカー</h2>
+    <div class="modes" style="margin-bottom:12px"><label><input type="radio" name="md" value="cpu" ${mode === 'cpu' ? 'checked' : ''}> CPUと対戦(青=あなた)</label><label><input type="radio" name="md" value="2p" ${mode === '2p' ? 'checked' : ''}> 2人で対戦(交代で入力)</label></div>
+    ${RULES}
+    <div style="text-align:center;margin-top:12px"><button class="btn primary big" id="startBtn" style="width:auto">選手を配置</button></div>`);
+  document.querySelectorAll('input[name=md]').forEach(r => r.onchange = () => { mode = r.value; setupScreen(); });
+  $('startBtn').onclick = () => { hideModal(); startGame(); };
+}
+
+/* ---------- 試合進行 ---------- */
+async function startGame(){
+  G = E.newGame();
+  $('log').innerHTML = ''; curBall = null;
+  log('試合開始!');
+  updateScore(); layout();
+  // 試合前の配置(キックオフの選手以外)
+  if (mode === 'cpu') await placementPhase(0);
+  else { await cover(0, '試合前の配置'); await placementPhase(0); await cover(1, '試合前の配置'); await placementPhase(1); }
+  E.resetPositions(G, 0); U.mode = 'idle'; U.reach = null; U.hl = []; draw();
+  dbgState('PLACEMENT DONE');
+  while (G.turn <= C.MAX_TURNS) {
+    updateScore();
+    log(`── ターン ${G.turn} ──`, 'turn');
+    const plans = {};
+    if (mode === 'cpu') {
+      Object.assign(plans, await plotPhase(0));
+      Object.assign(plans, E.aiPlan(G, 1));
+    } else {
+      await cover(0); Object.assign(plans, await plotPhase(0));
+      await cover(1); Object.assign(plans, await plotPhase(1));
+    }
+    U.mode = 'resolve'; U.reach = null; $('confirm').style.display = 'none';
+    setPhase('実行中…'); $('hint').textContent = '';
+    resolving = true; curStep = 0;
+    dbgState('TURN START'); dbgPlans(plans);
+    const res = await E.resolveTurn(G, plans, hooks);
+    resolving = false; curStep = 0;
+    if (res.goal !== null) {
+      log(`ゴール! ${NAME[res.goal]} (${G.score[0]} - ${G.score[1]})`, 'goal');
+      await sleep(900);
+      E.resetPositions(G, 1 - res.goal); curBall = null;
+    }
+    dbgState('TURN END' + (res.goal !== null ? ' (GOAL ' + NAME[res.goal] + ')' : ''));
+    G.turn++; curBall = null; updateScore(); draw();
+    await sleep(250);
+  }
+  gameOver();
+}
+function cover(team, what){
+  return new Promise(res => {
+    U.mode = 'cover'; draw();
+    modal(`<h2 class="${team ? 'tB' : 'tA'}">${NAME[team]}チームの${what || '作戦入力'}</h2><p>${NAME[team]}チームの監督に画面を渡してください。<br>相手チームは画面を見ないでください。</p><div style="text-align:center"><button class="btn primary big" id="okBtn" style="width:auto">準備OK</button></div>`);
+    $('okBtn').onclick = () => { hideModal(); res(); };
+  });
+}
+function gameOver(){
+  U.mode = 'idle'; draw();
+  const [a, b] = G.score;
+  const msg = a === b ? '引き分け' : (a > b ? '青チームの勝利!' : '赤チームの勝利!');
+  modal(`<h2>試合終了</h2><div style="font-size:32px;font-weight:700;text-align:center;margin:12px 0"><span class="tA">青 ${a}</span> - <span class="tB">${b} 赤</span></div><div style="text-align:center;font-size:20px;margin-bottom:16px">${msg}</div><div style="text-align:center"><button class="btn primary big" id="againBtn" style="width:auto">もう一度</button></div>`);
+  $('againBtn').onclick = () => setupScreen();
+}
+
+/* ---------- 実行フック ---------- */
+const hooks = {
+  step(s, prev, ballPrev, ballCur, blocked){
+    return new Promise(res => {
+      curStep = s;
+      $('phase').textContent = `実行中: ステップ ${s} / ${C.STEPS}`;
+      const blkList = blocked || [];
+      { const mv = G.players.filter(p => prev[p.id].col !== p.col || prev[p.id].row !== p.row).map(p => `${pn(p)}${cs(prev[p.id])}->${cs(p)}`);
+        const bk = blkList.map(b => `${pn(G.players[b.id])}${cs(b.from)}x>${cs(b.to)}`);
+        dbg(`[T${G.turn}] S${s} move: ${mv.length ? mv.join(' ') : '(なし)'}` + (bk.length ? ` | blocked: ${bk.join(' ')}` : '') + ` | ball=${ballStr()}`); }
+      if (blkList.length) log(blkList.map(b => `${pn(G.players[b.id])}の移動が遮られた`).join(' ／ '), 'blk');
+      const pv = {}; for (const id in prev) pv[id] = px(prev[id].col, prev[id].row);
+      const blkMap = blkList.length ? {} : null;
+      for (const b of blkList) blkMap[b.id] = { from: px(b.from.col, b.from.row), to: px(b.to.col, b.to.row) };
+      anim = { prev: pv, bp: ballPrev, bc: ballCur, blocked: blkMap, isStep: true, t: 0 };
+      const t0 = performance.now(), DUR = blkList.length ? 520 : 380;
+      (function f(now){
+        anim.t = Math.min(1, (now - t0) / DUR); draw();
+        if (anim.t < 1) requestAnimationFrame(f); else { anim = null; curBall = ballCur; draw(); res(); }
+      })(t0);
+    });
+  },
+  fly(from, to){
+    return new Promise(res => {
+      const pv = {}; for (const p of G.players) pv[p.id] = px(p.col, p.row);
+      anim = { prev: pv, bp: { a: from, b: to, f: 0 }, bc: { a: from, b: to, f: 1 }, t: 0 };
+      const t0 = performance.now(), DUR = 450;
+      (function f(now){
+        anim.t = Math.min(1, (now - t0) / DUR); draw();
+        if (anim.t < 1) requestAnimationFrame(f); else { curBall = anim.bc; anim = null; draw(); res(); }
+      })(t0);
+    });
+  },
+  async event(text, kind){
+    dbg(`[T${G.turn}]   EVENT(${kind}): ${text} => ball=${ballStr()}`);
+    log(text, kind === 'goal' ? 'goal' : kind === 'steal' ? 'steal' : '');
+    updateScore(); curBall = E.ballDesc(G, 99);   // 現在のボール状態(飛行中は目標側)で描く
+    banner(text, kind, kind === 'goal' ? 2200 : 1500); draw();
+    await sleep(kind === 'goal' ? 1800 : 850);
+  }
+};
+
+/* ---------- 試合前の配置 ---------- */
+let placeResolve = null;
+function placementPhase(team){
+  return new Promise(res => {
+    U.mode = 'place'; U.team = team; U.hl = []; U.plans = {}; U.hover = null;
+    const kicker = G.ball.holder;
+    U.sel = team * TS + (team * TS + 1 === kicker ? 2 : 1);
+    setPhase(`${NAME[team]}チーム:試合前の配置`, team);
+    $('confirm').style.display = ''; $('confirm').textContent = 'キックオフ';
+    renderPlace();
+    placeResolve = () => {
+      for (const p of G.players) if (p.team === team) {
+        if (p.gk) G.gkpos[team] = [p.col, p.row]; else if (p.id !== kicker) G.form[team][p.idx - 1] = [p.col, p.row];
+      }
+      log(`${NAME[team]}チームの配置を確定`); dbgState(`PLACE ${NAME[team]}`);
+      $('confirm').textContent = 'この作戦で決定'; U.reach = null; res();
+    };
+  });
+}
+function renderPlace(){
+  const team = U.team;
+  const p = G.players[U.sel];
+  U.reach = new Set(E.placeCells(team, p.gk).filter(c => !G.players.some(q => q !== p && q.col === c.col && q.row === c.row)).map(key));
+  U.reachKind = 'move';
+  $('hint').textContent = `選手を選んで、光っているマスをクリックして配置します。${p.gk ? 'キーパーはゴール内の3マスから。' : 'フィールド選手は自陣(' + (team === 0 ? '下' : '上') + '半分)から。'}キックオフの選手(⚽)は中央に固定です。終わったら「キックオフ」。`;
+  draw();
+}
+function placeClick(c){
+  const p = G.players[U.sel], kicker = G.ball.holder, warn = t => { $('hint').textContent = '⚠ ' + t; };
+  const at = G.players.find(q => q.col === c.col && q.row === c.row);
+  if (at && at !== p) {
+    if (at.team === U.team && at.id !== kicker) { U.sel = at.id; renderPlace(); } else warn(at.id === kicker ? 'キックオフの選手は中央に固定です。' : 'そのマスには選手がいます。');
+    return;
+  }
+  if (!E.placeCells(U.team, p.gk).some(x => x.col === c.col && x.row === c.row)) return warn(p.gk ? 'キーパーは自分のゴール内に置きます。' : '自陣(センターラインの手前)のマスに置いてください。');
+  p.col = c.col; p.row = c.row; renderPlace();
+}
+
+/* ---------- プロット入力 ---------- */
+let plotResolve = null;
+const endOf = p => { const pl = U.plans[p.id]; return pl.path.length ? pl.path[pl.path.length - 1] : { col: p.col, row: p.row }; };
+function plotPhase(team){
+  return new Promise(res => {
+    U.mode = 'plot'; U.team = team; U.plans = {}; U.reach = null;
+    const h = E.holderOf(G);
+    for (const p of G.players) if (p.team === team) U.plans[p.id] = { path: [], action: (h === p ? 'dribble' : null), target: null, kickAt: null };
+    const firstNonHolder = G.players.find(p => p.team === team && !p.gk && p !== h);
+    U.sel = firstNonHolder ? firstNonHolder.id : team * TS + 1;
+    setPhase(`${NAME[team]}チーム:作戦入力`, team);
+    $('confirm').style.display = '';
+    renderPanel();
+    plotResolve = () => {
+      U.hl = [];
+      const out = {};
+      for (const id in U.plans) { const pl = U.plans[id]; out[id] = { path: pl.path.slice(), dest: pl.path.length ? pl.path[pl.path.length - 1] : null, action: pl.action, target: pl.target, kickAt: pl.kickAt }; }
+      res(out);
+    };
+  });
+}
+$('confirm').onclick = () => {
+  if (U.mode === 'place') { const f = placeResolve; placeResolve = null; if (f) f(); return; }
+  if (U.mode !== 'plot') return;
+  const sp = selP();
+  if (isLocked(sp)) {
+    const rem = moveMax(sp) - U.plans[sp.id].path.length;
+    $('hint').textContent = isAim(sp, U.plans[sp.id]) ? '⚠ KICKの目標マスを選んでください。' : `⚠ 選択中の選手の残り${rem}行動を決めてください（移動またはSTAY）。`;
+    return;
+  }
+  for (const p of G.players) {
+    if (p.team !== U.team) continue;
+    const pl = U.plans[p.id];
+    if (isKick(p, pl) && !pl.target) { U.sel = p.id; renderPanel(); $('hint').textContent = '⚠ ' + (p.gk ? 'GK' : '選手' + p.idx) + ' の KICK の目標マスを指定してください(やめるならメニューをもう一度押す)。'; return; }
+  }
+  U.reach = null; const f = plotResolve; plotResolve = null; f();
+};
+const selP = () => G.players[U.sel];
+function moveMax(p){
+  const h = E.holderOf(G);
+  if (h === p) return C.DRIBBLE;   // 最初にボールを持っている選手は蹴る前後あわせて3
+  return p.gk ? C.GK_MOVE : C.RUN;
+}
+const isKick = (p, pl) => !!pl && pl.action === 'kick';
+const isAim = (p, pl) => isKick(p, pl) && !pl.target;   // 目標未指定
+const isLocked = p => { if (!p || U.mode !== 'plot') return false; const pl = U.plans[p.id]; return !!pl && (isAim(p, pl) || (pl.path.length > 0 && pl.path.length < moveMax(p))); };
+// 蹴る位置 = 蹴る前に歩く歩数(kickAt)だけ進んだ位置
+const kickPos = (p, pl) => { const n = pl.kickAt == null ? 0 : Math.min(pl.kickAt, pl.path.length); return n ? pl.path[n - 1] : { col: p.col, row: p.row }; };
+const popStep = pl => { if (pl.kickAt != null && pl.target && pl.path.length <= pl.kickAt) return false; return !!pl.path.pop(); };
+function validStep(p, c){ return E.inField(c.col, c.row) || (p.gk && E.isGoalCellOf(p.team, c.col, c.row)); }   // キーパーも自ゴールとコート内を動ける
+const kickRange = () => C.KICK_MAX;
+function computeReach(){
+  const p = selP(), pl = U.plans[p.id], end = endOf(p);
+  const set = new Set(); U.reachKind = 'move';
+  if (isAim(p, pl)) {
+    U.reachKind = 'kick';
+    const kr = kickRange(p);
+    for (const c of E.FIELD) { const d = E.dist(end, c); if (d >= 1 && d <= kr) set.add(key(c)); }
+    for (const g of E.goalCells(1 - p.team)) { const d = E.dist(end, g); if (d >= 1 && d <= kr) set.add(key(g)); }
+    for (const g of E.goalCells(p.team)) { const d = E.dist(end, g); if (d >= 1 && d <= kr) set.add(key(g)); }
+  } else if (pl.path.length < moveMax(p)) {
+    // 次の一歩の候補(隣のマス)だけ光らせる
+    const cands = p.gk ? E.FIELD.concat(E.goalCells(p.team)) : E.FIELD;
+    for (const c of cands) if (E.dist(end, c) === 1) set.add(key(c));
+  }
+  U.reach = set;
+}
+function nextUnfinished(curId){
+  const h = E.holderOf(G), team = U.team;
+  const cands = G.players.filter(q => q.team === team && q.id !== curId && U.plans[q.id].path.length < moveMax(q));
+  if (!cands.length) return null;
+  // 非保持フィールド選手 → 保持者 → GK の順で次に選ぶ
+  cands.sort((a, b) => (a.gk ? 2 : (a === h ? 1 : 0)) - (b.gk ? 2 : (b === h ? 1 : 0)) || a.id - b.id);
+  return cands[0].id;
+}
+function setAction(a){
+  const p = selP(), pl = U.plans[p.id], isH = E.holderOf(G) === p, base = isH ? 'dribble' : null;
+  if (a === 'undo') {
+    if (isAim(p, pl)) { pl.action = base; pl.kickAt = null; pl.target = null; }
+    else if (isKick(p, pl) && pl.target && pl.path.length <= pl.kickAt) { pl.action = base; pl.kickAt = null; pl.target = null; }
+    else popStep(pl);
+    renderPanel(); return;
+  }
+  if (a === 'reset') {
+    pl.path = []; pl.action = base; pl.target = null; pl.kickAt = null;
+    renderPanel(); return;
+  }
+  if (a === 'confirm') {
+    $('confirm').click(); return;
+  }
+  if (a === 'ok') {
+    if (isAim(p, pl)) return;
+    const end = endOf(p);
+    while (pl.path.length < moveMax(p)) pl.path.push({ col: end.col, row: end.row });
+    const nxt = nextUnfinished(p.id);
+    if (nxt != null) U.sel = nxt;
+    renderPanel(); return;
+  }
+  if (pl.action === a) {            // もう一度押すとキックを取り消す
+    pl.action = base; pl.target = null; pl.kickAt = null;
+  } else {
+    if (pl.action !== 'kick') pl.kickAt = pl.path.length;   // いま歩いた歩数の次のステップで蹴る
+    else pl.path.length = pl.kickAt;
+    pl.action = a; pl.target = null;
+  }
+  renderPanel();
+}
+function renderPanel(){
+  if (U.mode !== 'plot') return;
+  const team = U.team, mine = G.players.filter(p => p.team === team);
+  const locked = isLocked(selP());
+  const p = selP(), pl = U.plans[p.id], aim = isAim(p, pl), rem = moveMax(p) - pl.path.length;
+  const empty = pl.path.length === 0 && !isKick(p, pl);
+  // コート内コンパクトメニュー(上段: KICK / OK or 決定、下段: 入力中のみ RESET)
+  const allDone = mine.every(q => U.plans[q.id].path.length >= moveMax(q) && !isAim(q, U.plans[q.id]));
+  const m = $('actmenu');
+  m.innerHTML = `<div class="row"><button class="btn ${pl.action === 'kick' ? 'on' : ''}" data-act="kick">KICK</button>` +
+    (allDone
+      ? `<button class="btn okbtn" data-act="confirm">✓ 決定</button>`
+      : `<button class="btn okbtn" data-act="ok">✓ OK</button>`) + `</div>` +
+    (empty ? '' : `<button class="btn rstbtn" data-act="reset">RESET</button>`);
+  m.querySelectorAll('[data-act]').forEach(b => b.onclick = ev => { ev.stopPropagation(); setAction(b.dataset.act); });
+  let hint;
+  if (aim) hint = `KICKの目標マスをクリック(水色=コート内／赤=相手ゴール)。範囲外クリックでKICK解除。`;
+  else if (allDone) hint = `全員の行動完了！「この作戦で決定」で実行します（右クリックでRESET）。`;
+  else if (locked) hint = `残り${rem}行動：隣マスで移動／今のマス再クリックで1歩STAY／「✓ OK」で残り全STAYして次へ。`;
+  else if (rem === 0) hint = `行動完了。「✓ OK」で次の選手へ進むか、「KICK」を追加できます。`;
+  else hint = `隣マスで移動・今のマス再クリックで1歩STAY・「✓ OK」で次へ・右クリックでRESET。`;
+  $('hint').textContent = hint;
+  computeReach(); draw();
+}
+function placeMenu(){
+  const m = $('actmenu');
+  if (!G || U.mode !== 'plot' || U.sel == null) { m.style.display = 'none'; return; }
+  const p = selP(), pl = U.plans[p.id];
+  if (!pl || isAim(p, pl)) { m.style.display = 'none'; return; }
+  const q = px(p.col, p.row), ep = px(endOf(p).col, endOf(p).row), W = wrap.clientWidth, H = wrap.clientHeight;
+  m.style.display = 'flex';
+  const w = m.offsetWidth, hh = m.offsetHeight;
+  let below = pl.path.length && ep.y !== q.y ? ep.y < q.y : ep.y < H / 2;
+  const off = 2.6 * S;
+  if (below && ep.y + off + hh / 2 + 4 > H) below = false;
+  else if (!below && ep.y - off - hh / 2 - 4 < 0) below = true;
+  let x = Math.min(Math.max(ep.x, w / 2 + 4), W - w / 2 - 4), y = ep.y + (below ? 1 : -1) * off;
+  y = Math.min(Math.max(y, hh / 2 + 4), H - hh / 2 - 4);
+  m.style.left = x + 'px'; m.style.top = y + 'px';
+}
+function handleCellTap(c){
+  if (U.mode === 'place') { if (c) placeClick(c); return; }
+  if (U.mode !== 'plot') return;
+  const p = selP(), pl = U.plans[p.id];
+  const end = endOf(p);
+  if (isAim(p, pl)) {
+    if (c) {
+      const okCell = E.inField(c.col, c.row) || E.isGoalCellOf(1 - p.team, c.col, c.row) || E.isGoalCellOf(p.team, c.col, c.row);
+      const d = E.dist(end, c);
+      if (okCell && d >= 1 && d <= kickRange(p)) {
+        pl.target = c; renderPanel(); return;
+      }
+    }
+    // 範囲外タップは全リセットせずKICK照準だけ解除(誤爆防止)
+    const base = E.holderOf(G) === p ? 'dribble' : null;
+    pl.action = base; pl.kickAt = null; pl.target = null; renderPanel(); return;
+  }
+  if (!c) return;
+  // 今の終点マスを再クリック → 残りがあれば1歩STAY、完了済みならOKで次へ
+  if (c.col === end.col && c.row === end.row) {
+    if (pl.path.length < moveMax(p)) { pl.path.push({ col: end.col, row: end.row }); renderPanel(); }
+    else setAction('ok');
+    return;
+  }
+  // 隣接マス → 1歩移動
+  if (pl.path.length < moveMax(p) && E.dist(end, c) === 1 && validStep(p, c)) {
+    pl.path.push(c); renderPanel(); return;
+  }
+  // ロックされていなければ他選手へ切り替え
+  if (!isLocked(p)) {
+    const mate = G.players.find(q => q.team === U.team && q.col === c.col && q.row === c.row);
+    if (mate && mate !== p) { U.sel = mate.id; renderPanel(); return; }
+  }
+}
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  if (e.button && e.button !== 0) return;
+  if (U.mode !== 'plot' && U.mode !== 'place') return;
+  const isTouch = e.pointerType !== 'mouse';
+  const c = cellAt(e, isTouch);
+  drag = { id: e.pointerId, moved: false, startCell: c, lastCell: c, isTouch };
+  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+});
+cv.addEventListener('pointermove', e => {
+  if (U.mode !== 'plot' && U.mode !== 'place') return;
+  const isTouch = e.pointerType !== 'mouse';
+  if (!isTouch && (!drag || !drag.moved)) {
+    const c = cellAt(e, false);
+    if (!U.hover || !c || key(U.hover) !== key(c)) { U.hover = c; draw(); }
+  }
+  if (!drag || drag.id !== e.pointerId || U.mode !== 'plot') return;
+  const p = selP(), pl = U.plans[p.id];
+  if (isAim(p, pl)) return;
+  const c = cellAt(e, isTouch);
+  if (!c || (drag.lastCell && key(c) === key(drag.lastCell))) return;
+  const end = endOf(p);
+  let changed = false;
+  if (!drag.moved) {
+    // 現在の終点マス、またはその隣マスからドラッグを始めた場合のみドラッグ移動を開始
+    if (drag.startCell && key(drag.startCell) === key(end)) {
+      // 次の判定で隣接マスへの移動または1歩戻しが成立したときにdrag.movedを立てる
+    } else if (drag.startCell && E.dist(end, drag.startCell) === 1 && validStep(p, drag.startCell) && pl.path.length < moveMax(p)) {
+      pl.path.push(drag.startCell);
+      drag.moved = true;
+      changed = true;
+    } else {
+      return;
+    }
+  }
+  const curEnd = endOf(p);
+  const prevEnd = pl.path.length >= 2 ? pl.path[pl.path.length - 2] : (pl.path.length === 1 ? { col: p.col, row: p.row } : null);
+  if (prevEnd && c.col === prevEnd.col && c.row === prevEnd.row) {
+    if (popStep(pl)) { drag.moved = true; drag.lastCell = c; changed = true; }
+  } else if (pl.path.length < moveMax(p) && E.dist(curEnd, c) === 1 && validStep(p, c)) {
+    pl.path.push(c);
+    drag.moved = true;
+    drag.lastCell = c;
+    changed = true;
+  }
+  if (changed) renderPanel();
+});
+cv.addEventListener('pointerup', e => {
+  if (!drag || drag.id !== e.pointerId) return;
+  const d = drag; drag = null;
+  if (!d.moved) handleCellTap(cellAt(e, d.isTouch) || d.startCell);
+});
+cv.addEventListener('pointercancel', () => { drag = null; });
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { U.hover = null; draw(); } });
+cv.addEventListener('contextmenu', e => { e.preventDefault(); if (U.mode !== 'plot') return; setAction('reset'); });
+document.addEventListener('keydown', e => {
+  if (U.mode === 'place' && !$('overlay').classList.contains('show')) {
+    if (e.key >= '1' && e.key <= '5') { const id = U.team * TS + (+e.key - 1); if (id !== G.ball.holder) { U.sel = id; renderPlace(); } }
+    if (e.key === 'Enter') $('confirm').click();
+    return;
+  }
+  if (U.mode !== 'plot' || $('overlay').classList.contains('show')) return;
+  if (e.key >= '1' && e.key <= '5') {
+    const id = U.team * TS + (+e.key - 1);
+    if (id !== U.sel && isLocked(selP())) { $('hint').textContent = `⚠ 今の選手の残り${moveMax(selP()) - U.plans[U.sel].path.length}行動を決めてください（移動またはSTAY）。`; return; }
+    U.sel = id; renderPanel();
+  }
+  if (e.key === 'Enter') $('confirm').click();
+});
+
+$('chkNo').onchange = e => { showNo = e.target.checked; draw(); };
+document.addEventListener('keydown', e => { if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey) { showNo = !showNo; $('chkNo').checked = showNo; draw(); } });
+/* ---------- 起動 ---------- */
+layout();
+setupScreen();
+})();
+</script>
+</body>
+</html>
