@@ -2012,3 +2012,12 @@ Hack と源柔ゴシックを合成したプログラミングフォント **白
 
 - https://github.com/yuru7/HackGen/releases
 - **Nerd Fonts 合成版**: `HackGen_NF_v2.10.0.zip` (Nerd Fonts のアイコン類を含む。端末のプロンプトにアイコンを使うならこちら)
+
+#### C-Z 黙らせる
+
+```bash:Ctrl-Z無効化
+if [[ -t 0 ]]; then
+  stty susp undef
+  bind -r '\C-z'
+fi
+```

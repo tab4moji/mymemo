@@ -6,7 +6,8 @@
 
 ```config
 # 目的と機能: tmux Nerd Font対応およびモダンUI化設定 (Pill/カプセル型・即時決定誤爆防止策)
-# 履歴: 19 2026-11-28 コピーモード右クリックメニューを「Copy to host (OSC52)」と「Copy to Windows (clip.exe)」の2択に分割(wt.exeのOSC 52固まり対策)
+# 履歴: 20 2026-12-03 Ctrl-Z 連打時の suspend-client を抑止し Prefix 待機状態を維持するよう変更
+#       19 2026-11-28 コピーモード右クリックメニューを「Copy to host (OSC52)」と「Copy to Windows (clip.exe)」の2択に分割(wt.exeのOSC 52固まり対策)
 #       18 2026-11-23 「Paste from Windows」を tmux-winpaste.bash に分離。ssh経由時は ssh_cli.py のクリップボードブリッジから取得
 #       17 2026-11-23 ssh先でもコピーできるよう「Copy to Windows」をOSC 52化。「Paste from Windows」はssh経由時に案内表示・末尾改行を付けない。terminal-features/overridesを添字指定にして再読込時の重複と上書き消失を解消
 #       16 2026-11-19 OSC 52クリップボード連携(set-clipboard, terminal-features/overrides)を追加
@@ -15,6 +16,9 @@
 ################################
 
 set -g prefix C-z
+
+# Ctrl-Z 連打時の suspend-client を抑止し、Prefix 待機状態を維持する
+bind-key C-z switch-client -T prefix
 
 # Meta+! によるウィンドウ立ち上げや誤爆の無効化
 unbind-key -n M-!
