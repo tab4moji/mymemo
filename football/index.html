@@ -677,8 +677,7 @@ $('resetAll').onclick = () => {
   if (U.mode !== 'plot' || !G) return;
   const h = E.holderOf(G);
   for (const p of G.players) if (p.team === U.team) U.plans[p.id] = { path: [], action: (h === p ? 'dribble' : null), target: null, kickAt: null };
-  const firstNonHolder = G.players.find(p => p.team === U.team && !p.gk && p !== h);
-  U.sel = firstNonHolder ? firstNonHolder.id : U.team * TS + 1;
+  U.sel = null;
   renderPanel();
 };
 $('confirm').onclick = () => {
@@ -697,7 +696,7 @@ $('confirm').onclick = () => {
   }
   U.reach = null; const f = plotResolve; plotResolve = null; f();
 };
-const selP = () => G.players[U.sel];
+const selP = () => U.sel != null ? G.players[U.sel] : null;
 function moveMax(p){
   const h = E.holderOf(G);
   if (h === p) return C.DRIBBLE;   // 最初にボールを持っている選手は蹴る前後あわせて3
@@ -712,7 +711,9 @@ const popStep = pl => { if (pl.kickAt != null && pl.target && pl.path.length <= 
 function validStep(p, c){ return E.inField(c.col, c.row) || (p.gk && E.isGoalCellOf(p.team, c.col, c.row)); }   // キーパーも自ゴールとコート内を動ける
 const kickRange = () => C.KICK_MAX;
 function computeReach(){
-  const p = selP(), pl = U.plans[p.id], end = endOf(p);
+  const p = selP();
+  if (!p) { U.reach = null; return; }
+  const pl = U.plans[p.id], end = endOf(p);
   const set = new Set(); U.reachKind = 'move';
   if (isAim(p, pl)) {
     U.reachKind = 'kick';
@@ -736,7 +737,9 @@ function nextUnfinished(curId){
   return cands[0].id;
 }
 function setAction(a){
-  const p = selP(), pl = U.plans[p.id], isH = E.holderOf(G) === p, base = isH ? 'dribble' : null;
+  const p = selP();
+  if (!p) return;
+  const pl = U.plans[p.id], isH = E.holderOf(G) === p, base = isH ? 'dribble' : null;
   if (a === 'undo') {
     if (isAim(p, pl)) { pl.action = base; pl.kickAt = null; pl.target = null; }
     else if (isKick(p, pl) && pl.target && pl.path.length <= pl.kickAt) { pl.action = base; pl.kickAt = null; pl.target = null; }
@@ -745,6 +748,7 @@ function setAction(a){
   }
   if (a === 'reset') {
     pl.path = []; pl.action = base; pl.target = null; pl.kickAt = null;
+    U.sel = null;
     renderPanel(); return;
   }
   if (a === 'confirm') {
@@ -770,12 +774,21 @@ function setAction(a){
 function renderPanel(){
   if (U.mode !== 'plot') return;
   const team = U.team, mine = G.players.filter(p => p.team === team);
-  const locked = isLocked(selP());
-  const p = selP(), pl = U.plans[p.id], aim = isAim(p, pl), rem = moveMax(p) - pl.path.length;
-  const empty = pl.path.length === 0 && !isKick(p, pl);
-  // コート内コンパクトメニュー(上段: KICK / OK or 決定、下段: 入力中のみ RESET)
   const allDone = mine.every(q => U.plans[q.id].path.length >= moveMax(q) && !isAim(q, U.plans[q.id]));
   const m = $('actmenu');
+  const p = selP();
+  if (!p) {
+    m.style.display = 'none';
+    $('hint').textContent = allDone
+      ? `全員の行動完了！「この作戦で決定」で実行します（選手をクリックすると編集できます）。`
+      : `操作する選手をクリックして選択してください（または数字キー 1〜5）。`;
+    computeReach(); draw();
+    return;
+  }
+  const locked = isLocked(p);
+  const pl = U.plans[p.id], aim = isAim(p, pl), rem = moveMax(p) - pl.path.length;
+  const empty = pl.path.length === 0 && !isKick(p, pl);
+  // コート内コンパクトメニュー(上段: KICK / OK or 決定、下段: 入力中のみ RESET)
   m.innerHTML = `<div class="row"><button class="btn ${pl.action === 'kick' ? 'on' : ''}" data-act="kick">KICK</button>` +
     (allDone
       ? `<button class="btn okbtn" data-act="confirm">✓ 決定</button>`
@@ -810,7 +823,14 @@ function placeMenu(){
 function handleCellTap(c){
   if (U.mode === 'place') { if (c) placeClick(c); return; }
   if (U.mode !== 'plot') return;
-  const p = selP(), pl = U.plans[p.id];
+  const p = selP();
+  if (!p) {
+    if (!c) return;
+    const mate = G.players.find(q => q.team === U.team && q.col === c.col && q.row === c.row);
+    if (mate) { U.sel = mate.id; renderPanel(); }
+    return;
+  }
+  const pl = U.plans[p.id];
   const end = endOf(p);
   if (isAim(p, pl)) {
     if (c) {
@@ -858,7 +878,9 @@ cv.addEventListener('pointermove', e => {
     if (!U.hover || !c || key(U.hover) !== key(c)) { U.hover = c; draw(); }
   }
   if (!drag || drag.id !== e.pointerId || U.mode !== 'plot') return;
-  const p = selP(), pl = U.plans[p.id];
+  const p = selP();
+  if (!p) return;
+  const pl = U.plans[p.id];
   if (isAim(p, pl)) return;
   const c = cellAt(e, isTouch);
   if (!c || (drag.lastCell && key(c) === key(drag.lastCell))) return;
