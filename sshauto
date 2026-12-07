@@ -1,0 +1,720 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+# ///
+"""sshauto.py - essh の Python 版。
+
+ssh -tt で対話シェルを 1 本張り、複数コマンドを同一セッションで順に実行して
+終了コードを返す。cd / 環境変数 / alias などのセッション状態は持ち越される。
+
+essh との違い (UUID ワークアラウンドの置き換え):
+  * sentinel を「分割して」送る。pty のエコーには UUID が連続して現れないので、
+    出力側の 1 回だけを待てばよい (エコー読み捨ての 2 段待ちが不要)。
+  * 開始 / 終了マーカーで出力を挟み、その内側だけを stdout に流す。
+    エコー、プロンプト、MOTD は構造的に除外される (stdout がパイプで使える)。
+  * コマンドは base64 + eval で送る。構文エラー・末尾 &・コメント・改行・
+    クォートがあっても終了マーカーは必ず出る。
+  * 終了コードはマーカー行 (改行終端) から取る。数字の途中読みが起きない。
+  * 接続完了は ssh の LocalCommand が出す ready マーカーで検出する。
+    リモートは remote command なしの通常ログインなので、MOTD / lastlog /
+    プロファイルの出力が出る。それを色付きのまま stderr に再現する
+    (--no-welcome で抑止、--plain で TERM=dumb・welcome なし)。
+    パスワード入力はそのまま端末に中継する。
+
+Update History:
+  [001] essh を Python (stdlib の pty/select のみ) に移植。
+  [002] 端末への問い合わせ (ESC[6n 等) に代理で応答 (pwsh.exe が止まる対策)。
+        ConPTY (WSL の .exe) の出力を行に描き直す。CP932 の行は UTF-8 に変換。
+"""
+import argparse
+import base64
+import codecs
+import fcntl
+import os
+import re
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+import tty
+import unicodedata
+import uuid
+
+# 値を取る ssh オプション (host の位置を決めるために必要)
+SSH_OPTS_WITH_ARG = set("-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w -B".split())
+
+EXIT_TIMEOUT = 124
+
+
+class Timeout(Exception):
+    pass
+
+
+class ConPty:
+    """Windows の ConPTY (WSL から .exe を端末で動かしたとき) の出力を行に直す。
+
+    ConPTY は画面の差分を絶対座標 (ESC[r;cH) や ESC[nX / ESC[nC で描くので、
+    そのまま流すと手元の端末やパイプでは崩れる。小さな仮想画面で描き直し、
+    確定した行 (カーソルより上の行) から順に普通のテキスト行として出す。
+    カーソル位置の問い合わせには 1;1 と答えているので、座標の原点は開始位置。
+    """
+
+    TOKEN = re.compile(
+        rb"\x1b\[([0-?]*)[ -/]*([@-~])"          # CSI
+        rb"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"   # OSC (タイトル等): 捨てる
+        rb"|\x1b[^\[\]]"                         # その他の ESC x: 捨てる
+        rb"|([\x00-\x1a\x1c-\x1f\x7f])"          # 制御文字
+        rb"|([^\x00-\x1f\x7f]+)"                 # 文字列
+    )
+
+    def __init__(self, out, rows, cols):
+        self.out = out
+        self.rows = max(rows, 1)
+        self.cols = max(cols, 2)
+        self.cont = set()  # 自動折り返しで続いている行 (出力では前の行とつなげる)
+        self.buf = b""
+        self.dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.row = self.top = self.next_out = 0  # 絶対行番号 (開始行 = 0)
+        self.col = 0
+        self.sgr = b""
+        self.pending = {}  # まだ出していない行: row -> [(文字, sgr), ...]
+
+    def _cells(self):
+        if self.row < self.next_out:  # 出力済みの行への書き換えは捨てる
+            return []
+        return self.pending.setdefault(self.row, [])
+
+    def _put(self, s):
+        cells = self._cells()
+        for ch in s:
+            w = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+            if unicodedata.combining(ch) and cells and self.col > 0:
+                c, a = cells[self.col - 1]
+                cells[self.col - 1] = (c + ch, a)
+                continue
+            if self.col + w > self.cols:  # 自動折り返し (ConPTY は改行を送らない)
+                # 全角が入らない最終桁を ConPTY は空白で埋めてくる: 埋め草として捨てる
+                if (w == 2 and self.col == self.cols and len(cells) >= 2
+                        and cells[-1][0] == " " and cells[-2][0] == ""):
+                    cells[-1] = ("", b"")
+                self._goto(self.row + 1, 0)
+                self.cont.add(self.row)
+                cells = self._cells()
+            while len(cells) < self.col + w:
+                cells.append((" ", b""))
+            cells[self.col] = (ch, self.sgr)
+            if w == 2:
+                cells[self.col + 1] = ("", self.sgr)
+            self.col += w
+
+    def _goto(self, row, col=None):
+        self.row = max(row, self.top)
+        if self.row >= self.top + self.rows:  # 画面下端を越えたらスクロール
+            self.top = self.row - self.rows + 1
+        if col is not None:
+            self.col = max(col, 0)
+
+    def _csi(self, params, final):
+        p = params.decode()
+        if p.startswith("?"):  # カーソル表示・マウス等のモード: 捨てる
+            return
+        nums = [int(x) if x.isdigit() else 0 for x in p.split(";")] if p else []
+        n = (nums[0] if nums else 0) or 1
+        if final == b"m":
+            if not nums or nums == [0]:
+                self.sgr = b""
+            else:
+                self.sgr += b"\x1b[" + params + b"m"
+        elif final in b"Hf":
+            r = (nums[0] if nums else 0) or 1
+            c = (nums[1] if len(nums) > 1 else 0) or 1
+            self._goto(self.top + r - 1, c - 1)
+        elif final == b"A":
+            self._goto(self.row - n)
+        elif final in b"Be":
+            self._goto(self.row + n)
+        elif final in b"Ca":
+            self.col += n
+        elif final == b"D":
+            self.col = max(self.col - n, 0)
+        elif final in b"G`":
+            self.col = n - 1
+        elif final == b"d":
+            self._goto(self.top + n - 1)
+        elif final == b"X":  # 文字消去 (カーソルは動かない)
+            cells = self._cells()
+            for i in range(self.col, min(self.col + n, len(cells))):
+                cells[i] = (" ", b"")
+        elif final == b"K":
+            cells = self._cells()
+            mode = nums[0] if nums else 0
+            if mode == 0:
+                del cells[self.col:]
+            elif mode == 1:
+                for i in range(min(self.col + 1, len(cells))):
+                    cells[i] = (" ", b"")
+            else:
+                cells.clear()
+        elif final == b"J" and nums and nums[0] in (2, 3):
+            for r in list(self.pending):
+                if r >= self.top:
+                    self.pending[r] = []
+
+    def feed(self, data):
+        self.buf += data
+        pos = 0
+        while pos < len(self.buf):
+            m = self.TOKEN.match(self.buf, pos)
+            if not m:
+                break  # エスケープの途中で切れている: 次のチャンクを待つ
+            pos = m.end()
+            if m.group(4) is not None:
+                self._put(self.dec.decode(m.group(4)))
+            elif m.group(3) is not None:
+                c = m.group(3)
+                if c == b"\n":
+                    self._goto(self.row + 1)
+                elif c == b"\r":
+                    self.col = 0
+                elif c == b"\b":
+                    self.col = max(self.col - 1, 0)
+                elif c == b"\t":
+                    self._put(" " * (8 - self.col % 8))
+            elif m.group(2) is not None:
+                self._csi(m.group(1), m.group(2))
+        if len(self.buf) - pos > 4096:  # 壊れたエスケープで詰まらない
+            pos = len(self.buf)
+        self.buf = self.buf[pos:]
+        self._commit(self.row)
+
+    def _commit(self, upto):
+        """upto より上の行を出力する。"""
+        out = []
+        while self.next_out < upto:
+            r = self.next_out
+            joined = r + 1 in self.cont
+            out.append(self._render(self.pending.pop(r, []), trim=not joined))
+            if not joined:
+                out.append(b"\n")
+            self.next_out += 1
+        for r in [r for r in self.pending if r < self.next_out]:
+            del self.pending[r]
+        self.cont = {r for r in self.cont if r > self.next_out}
+        if out:
+            self.out.write(b"".join(out))
+            self.out.flush()
+
+    @staticmethod
+    def _render(cells, trim=True):
+        while trim and cells and cells[-1] == (" ", b""):
+            cells = cells[:-1]
+        res, cur = [], b""
+        for ch, a in cells:
+            if a != cur:
+                res.append((b"\x1b[m" if cur else b"") + a)
+                cur = a
+            res.append(ch.encode())
+        if cur:
+            res.append(b"\x1b[m")
+        return b"".join(res)
+
+    def finish(self):
+        last = max([r for r, c in self.pending.items() if c] + [self.row - 1])
+        self.cont.discard(last + 1)
+        self._commit(last + 1)
+
+
+class Emitter:
+    """コマンドの出力を stdout へ書く。
+
+    * pty の改行 (\\r\\n、Windows 由来の \\r\\r\\n) を \\n に直す。チャンク境界の \\r は持ち越す。
+    * UTF-8 として読めない行は CP932 (Windows の日本語) とみなして UTF-8 に直す。
+    * ConPTY の区間 (ESC[?9001h ～ ESC[?9001l) は ConPty で描き直す。
+    """
+    CONPTY_ON = b"\x1b[?9001h"
+    CONPTY_OFF = b"\x1b[?9001l"
+    NEWLINE = re.compile(rb"\r+\n")
+    FOCUS = re.compile(rb"\x1b\[\?1004[hl]")  # ConPTY の後始末。手元の端末に流さない
+
+    def __init__(self, rows=24, cols=250):
+        self.pend = b""
+        self.tpend = b""  # 未完の行 (CP932 判定待ち・末尾の \r)
+        self.rows, self.cols = rows, cols
+        self.vt = None
+        self.out = sys.stdout.buffer
+
+    @staticmethod
+    def _hold(data, tag):
+        """data 末尾の tag の先頭部分と一致する長さ。"""
+        for k in range(min(len(tag) - 1, len(data)), 0, -1):
+            if data.endswith(tag[:k]):
+                return k
+        return 0
+
+    def write(self, data: bytes):
+        data = self.pend + data
+        self.pend = b""
+        while data:
+            if self.vt is None:
+                i = data.find(self.CONPTY_ON)
+                if i < 0:
+                    k = self._hold(data, self.CONPTY_ON)
+                    self._text(data[:len(data) - k])
+                    self.pend += data[len(data) - k:]
+                    break
+                self._text(data[:i], final=True)
+                self.vt = ConPty(self.out, self.rows, self.cols)
+                data = data[i + len(self.CONPTY_ON):]
+            else:
+                i = data.find(self.CONPTY_OFF)
+                if i < 0:
+                    k = self._hold(data, self.CONPTY_OFF)
+                    self.vt.feed(data[:len(data) - k])
+                    self.pend = data[len(data) - k:]
+                    break
+                self.vt.feed(data[:i])
+                self.vt.finish()
+                self.vt = None
+                data = data[i + len(self.CONPTY_OFF):]
+
+    def _text(self, data, final=False):
+        data, self.tpend = self.tpend + data, b""
+        j = data.rfind(b"\n") + 1
+        lines, rest = data[:j], data[j:]
+        if not final:
+            if rest and not self._utf8(rest, partial=True):
+                rest, self.tpend = b"", rest  # CP932 かも: 行末まで待つ
+            elif rest.endswith(b"\r"):
+                n = len(rest) - len(rest.rstrip(b"\r"))
+                rest, self.tpend = rest[:-n], rest[-n:]
+        out = self.FOCUS.sub(b"", self.NEWLINE.sub(b"\n", lines + rest))
+        if out:
+            self.out.write(b"".join(self._fix(l) for l in out.splitlines(keepends=True)))
+            self.out.flush()
+
+    @staticmethod
+    def _utf8(b, partial=False):
+        try:
+            codecs.getincrementaldecoder("utf-8")().decode(b, final=not partial)
+            return True
+        except UnicodeDecodeError:
+            return False
+
+    def _fix(self, line):
+        if line.isascii() or self._utf8(line):
+            return line
+        try:
+            return line.decode("cp932").encode()
+        except UnicodeDecodeError:
+            return line
+
+    def flush(self):
+        if self.pend:
+            if self.vt is None:
+                self._text(self.pend, final=True)
+            else:
+                self.vt.feed(self.pend)
+            self.pend = b""
+        if self.vt is not None:
+            self.vt.finish()
+            self.vt = None
+        self._text(b"", final=True)
+        self.out.flush()
+
+
+class Session:
+    def __init__(self, argv, idle, debug=False, markers=False, plain=False, welcome=True,
+                 prompt=True):
+        self.idle = idle
+        self.debug = debug
+        self.buf = b""
+        self.uid = uuid.uuid4().hex
+        self.emit = Emitter()  # 行数は _spawn で設定
+        self.status = None
+        self.plain = plain
+        self.show_welcome = welcome and not plain
+        self.show_prompt = prompt and not plain
+        self.prompt_pending = False
+        self.prompt = b""  # 直近のプロンプト (リモートが描いたまま、色つき)
+        if markers:
+            # 認証完了の合図: ssh が接続成功後にローカルで echo する。
+            # リモートはコマンドなしの通常ログインなので、MOTD / lastlog /
+            # プロファイルの出力もそのまま流れてくる。
+            argv = [argv[0], "-o", "PermitLocalCommand=yes",
+                    "-o", f"LocalCommand=echo @@SSHAUTO-R-{self.uid}", *argv[1:]]
+        self.pid, self.fd = self._spawn(argv)
+
+    # ---- プロセス / pty ----------------------------------------------------
+    def _spawn(self, argv):
+        import pty
+        pid, fd = pty.fork()
+        if pid == 0:
+            # 色を再現するため手元の TERM をそのまま渡す。--plain のときだけ dumb。
+            if self.plain:
+                os.environ["TERM"] = "dumb"
+            elif os.environ.get("TERM", "dumb") == "dumb":
+                os.environ["TERM"] = "xterm-256color"
+            os.execvp(argv[0], argv)
+        self.emit.rows, self.emit.cols = self._set_winsize(fd)
+        return pid, fd
+
+    @staticmethod
+    def _set_winsize(fd):
+        try:
+            rows, cols = struct.unpack("hh", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\0" * 4))[:2]
+        except OSError:
+            rows, cols = 24, 250
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("hhhh", rows or 24, cols or 250, 0, 0))
+        return rows or 24, cols or 250
+
+    def _read(self, timeout):
+        """データを返す。timeout なら None。EOF は EOFError。"""
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return None
+        try:
+            data = os.read(self.fd, 65536)
+        except OSError:
+            raise EOFError
+        if not data:
+            raise EOFError
+        if self.debug:
+            sys.stderr.write(f"[sshauto] recv {data!r}\n")
+        return self._answer_queries(data)
+
+    # 端末への問い合わせ。pwsh などは返答が来るまで止まるので代わりに答える。
+    #   ESC[6n (カーソル位置) -> ESC[1;1R、ESC[5n (状態) -> ESC[0n
+    QUERY = re.compile(rb"\x1b\[[56]n")
+
+    def _answer_queries(self, data: bytes) -> bytes:
+        def reply(m):
+            self._send("\x1b[1;1R" if m.group() == b"\x1b[6n" else "\x1b[0n")
+            return b""
+        return self.QUERY.sub(reply, data)
+
+    def _send(self, text: str):
+        os.write(self.fd, text.encode())
+
+    def reap(self):
+        if self.status is None:
+            try:
+                _, st = os.waitpid(self.pid, 0)
+                self.status = os.waitstatus_to_exitcode(st)
+            except ChildProcessError:
+                self.status = 0
+        return self.status
+
+    def kill(self):
+        try:
+            os.kill(self.pid, signal.SIGHUP)
+        except ProcessLookupError:
+            pass
+        self.reap()
+
+    # ---- 接続 (認証が終わるまで端末を中継) -----------------------------------
+    def handshake(self):
+        ready = f"@@SSHAUTO-R-{self.uid}".encode()
+        tty_in = os.isatty(0)
+        saved = termios.tcgetattr(0) if tty_in else None
+        if tty_in:
+            tty.setraw(0)
+        try:
+            buf = b""
+            last = time.monotonic()
+            while True:
+                rl = [self.fd] + ([0] if tty_in else [])
+                r, _, _ = select.select(rl, [], [], 1.0)
+                if not r:
+                    if time.monotonic() - last > self.idle:
+                        raise Timeout("connect")
+                    continue
+                last = time.monotonic()
+                if 0 in r:  # パスワード等のキー入力を ssh へ
+                    os.write(self.fd, os.read(0, 1024))
+                if self.fd in r:
+                    try:
+                        data = os.read(self.fd, 65536)
+                    except OSError:
+                        data = b""
+                    if not data:  # 認証失敗など: 保留していた末尾も出す
+                        sys.stderr.buffer.write(buf)
+                        sys.stderr.flush()
+                        raise EOFError
+                    buf += data
+                    i = buf.find(ready)
+                    if i >= 0:
+                        sys.stderr.buffer.write(buf[:i])
+                        sys.stderr.flush()
+                        m = re.compile(rb"\r?\n").search(buf, i)
+                        if not m:  # マーカー行の改行待ち
+                            self.buf = b""
+                            self._drain_line()
+                        else:
+                            self.buf = buf[m.end():]
+                        return
+                    keep = len(ready) - 1
+                    if len(buf) > keep:
+                        sys.stderr.buffer.write(buf[:-keep])
+                        sys.stderr.flush()
+                        buf = buf[-keep:]
+        finally:
+            if saved is not None:
+                termios.tcsetattr(0, termios.TCSADRAIN, saved)
+
+    ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x01\x02\r]")
+    # bracketed paste の ON/OFF は手元の端末に流すと副作用があるので除く
+    BRACKET = re.compile(rb"\x1b\[\?2004[hl]")
+    PROMPT_TAIL = re.compile(rb"(?:[#$%>]|\xe2\x9d\xaf|\xc2\xbb) *\Z")
+
+    def welcome(self):
+        """ログイン直後の出力 (MOTD など) を色付きのまま stderr に流す。
+
+        最初のプロンプトが出る (出力が止まる) まで読み、最後の未完成行
+        (= プロンプト) は捨てる。プロンプトが出たら 0.3 秒、出なければ 5 秒の
+        無出力で終了と見なす (.bashrc が重いホスト対策)。ここで読み切るので、最初のコマンドはプロンプト
+        後にタイプされ、エコーが welcome に混ざらない。
+        """
+        out = sys.stderr.buffer
+        held, data, t0 = b"", self.buf, time.monotonic()
+        self.buf = b""
+        while True:
+            if data:
+                held += data
+                j = held.rfind(b"\n")
+                if j >= 0:
+                    if self.show_welcome:
+                        out.write(self.BRACKET.sub(b"", held[:j + 1]))
+                        out.flush()
+                    held = held[j + 1:]
+            quiet = 0.3 if self.PROMPT_TAIL.search(self.ANSI.sub(b"", held)) else 5.0
+            data = self._read(quiet)
+            if data is None:
+                break
+            if time.monotonic() - t0 > self.idle:
+                raise Timeout("welcome")
+        self.prompt = held
+        if self.show_welcome:
+            out.write(b"\x1b[0m")  # 色の閉じ忘れ防止
+            out.flush()
+
+    def _drain_line(self):
+        while True:
+            d = self._read(self.idle)
+            if d is None:
+                raise Timeout("connect")
+            if b"\n" in d:
+                self.buf = d.split(b"\n", 1)[1]
+                return
+
+    # ---- コマンド実行 -------------------------------------------------------
+    def show_command(self, cmd: str):
+        """実ターミナルのように「プロンプト + コマンド」を stderr に出す。"""
+        if self.prompt_pending:  # 2 回目以降: 前コマンド終了後に出たプロンプトを拾う
+            data, self.buf = self.buf, b""
+            while True:
+                d = self._read(0.2)
+                if d is None:
+                    break
+                data += d
+            self.prompt = data
+        out = sys.stderr.buffer
+        out.write(self.BRACKET.sub(b"", self.prompt) + cmd.encode() + b"\x1b[0m\n")
+        out.flush()
+        self.prompt_pending = True
+
+    def run(self, cmd: str) -> int:
+        u = self.uid
+        if self.show_prompt:
+            self.show_command(cmd)
+        b64 = base64.b64encode(cmd.encode()).decode()
+        # マーカーは '前半' '後半' に分けて printf させる。
+        # pty のエコーには連続した文字列が現れないので、出力側にしかマッチしない。
+        line = (
+            f"printf '%s%s\\n' '@@SSHAUTO-B-' '{u}'; "
+            f"eval \"$(printf %s {b64} | base64 -d)\"; "
+            f"__sshauto_rc=$?; "
+            f"printf '\\036%s%s:%d\\n' '@@SSHAUTO-E-' '{u}' \"$__sshauto_rc\"\r"
+        )
+        self._send(line)
+
+        begin = re.compile(re.escape(f"@@SSHAUTO-B-{u}".encode()) + rb"\r?\n")
+        # 終了マーカーは RS(0x1e) で始める。出力に改行を足さないので末尾の改行を
+        # 推測して剥がす必要がなく、保留するのはマーカーの断片だけで済む。
+        end_tag = f"\x1e@@SSHAUTO-E-{u}:".encode()
+        state = "begin"
+        while True:
+            if state == "begin":
+                m = begin.search(self.buf)
+                if m:
+                    self.buf = self.buf[m.end():]
+                    state = "body"
+                else:  # エコー・プロンプトは捨てる (マーカー断片だけ残す)
+                    self.buf = self.buf[-(len(end_tag) + 4):]
+            if state == "body":
+                i = self.buf.find(end_tag)
+                if i >= 0:
+                    m = re.match(rb"(\d+)\r?\n", self.buf[i + len(end_tag):])
+                    if m:
+                        self.emit.write(self.buf[:i])
+                        self.emit.flush()
+                        self.buf = self.buf[i + len(end_tag) + m.end():]
+                        return int(m.group(1))
+                else:  # マーカーの先頭部分と一致する末尾だけ保留し、残りは即出力
+                    k = next((k for k in range(min(len(end_tag) - 1, len(self.buf)), 0, -1)
+                              if self.buf.endswith(end_tag[:k])), 0)
+                    if len(self.buf) > k:
+                        self.emit.write(self.buf[:len(self.buf) - k])
+                        self.buf = self.buf[len(self.buf) - k:]
+            try:
+                d = self._read(self.idle)
+            except EOFError:  # コマンド内の exit 等でシェルが終了
+                if state == "body":
+                    # シェル終了時の定型文 ("exit" / ssh の "Connection ... closed.") は除く
+                    tail = re.sub(rb"(exit\r?\n)?(Connection to .* closed\.\r?\n?)?\Z", b"", self.buf)
+                    self.emit.write(tail)
+                    self.buf = b""
+                self.emit.flush()
+                raise
+            if d is None:
+                raise Timeout("command")
+            self.buf += d
+
+    # ---- 対話 ---------------------------------------------------------------
+    def interact(self):
+        if not os.isatty(0):
+            return self.reap()
+        saved = termios.tcgetattr(0)
+        tty.setraw(0)
+        old = signal.signal(signal.SIGWINCH, lambda *_: self._set_winsize(self.fd))
+        self._set_winsize(self.fd)
+        try:
+            self._send("\r")
+            while True:
+                r, _, _ = select.select([self.fd, 0], [], [])
+                if 0 in r:
+                    d = os.read(0, 4096)
+                    if not d:
+                        break
+                    os.write(self.fd, d)
+                if self.fd in r:
+                    try:
+                        d = os.read(self.fd, 65536)
+                    except OSError:
+                        break
+                    if not d:
+                        break
+                    os.write(1, d)
+        finally:
+            termios.tcsetattr(0, termios.TCSADRAIN, saved)
+            signal.signal(signal.SIGWINCH, old)
+        return self.reap()
+
+    def close(self):
+        """シェルを正常終了させて ssh を回収する。"""
+        try:
+            self._send("exit\r")
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 3:
+                if self._read(0.5) is None:
+                    continue
+        except (EOFError, OSError):
+            pass
+        self.kill()
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(
+        prog="sshauto.py",
+        usage="sshauto.py [--debug] [--stay] [-Z|--plain] [-H|--no-welcome] [-P|--no-prompt] [-k] [--idle SEC] [-x CMD]... "
+              "[ssh-args...] host [command...]",
+        add_help=True,
+    )
+    ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--stay", action="store_true", help="コマンド後に対話へ移行")
+    ap.add_argument("-Z", "--plain", action="store_true", help="TERM=dumb・welcome / プロンプトなし (パイプ向け)")
+    ap.add_argument("-H", "--no-welcome", action="store_true", help="ログイン時のメッセージを表示しない")
+    ap.add_argument("-P", "--no-prompt", action="store_true", help="プロンプトとコマンド行を表示しない")
+    ap.add_argument("-k", "--keep-going", action="store_true", help="失敗しても次のコマンドを実行")
+    ap.add_argument("--idle", type=float, default=300.0, help="無出力タイムアウト秒 (既定 300)")
+    ap.add_argument("-x", "--exec", dest="cmds", action="append", default=[], metavar="CMD",
+                    help="コマンド (複数指定可、同一セッションで順に実行)")
+    # 先頭の sshauto.py 自身のオプションだけを取る。以降は ssh の引数。
+    own, rest = [], list(argv)
+    while rest:
+        a = rest[0]
+        if a == "--":
+            rest.pop(0)
+            break
+        if re.fullmatch(r"-[HPZk]{2,}", a):  # -HP のようなまとめ書き
+            rest[0:1] = ["-" + c for c in a[1:]]
+            continue
+        if a in ("--debug", "--stay", "--plain", "-Z", "--no-welcome", "-H", "--no-prompt", "-P", "-k", "--keep-going", "-h", "--help"):
+            own.append(rest.pop(0))
+        elif a in ("--idle", "-x", "--exec"):
+            own += [rest.pop(0), rest.pop(0) if rest else ap.error(f"{a} needs a value")]
+        elif a.startswith(("--idle=", "--exec=")):
+            own.append(rest.pop(0))
+        else:
+            break
+    opts = ap.parse_args(own)
+
+    ssh_args, host, tail, need = [], None, [], False
+    for a in rest:
+        if host is not None:
+            tail.append(a)
+        elif need:
+            ssh_args.append(a)
+            need = False
+        elif a.startswith("-"):
+            ssh_args.append(a)
+            need = a in SSH_OPTS_WITH_ARG
+        else:
+            host = a
+    if host is None:
+        ap.error("host is required")
+    cmds = list(opts.cmds)
+    if tail:  # essh 互換: 残りの引数は空白で連結して 1 コマンド
+        cmds.append(" ".join(tail))
+    return opts, ssh_args, host, cmds
+
+
+def main(argv):
+    opts, ssh_args, host, cmds = parse_args(argv)
+    ssh = ["ssh", "-tt", "-o", "StrictHostKeyChecking=accept-new", *ssh_args, host]
+
+    if not cmds:  # コマンドなし: 通常の対話 ssh
+        sess = Session(ssh, opts.idle, opts.debug)
+        return sess.interact()
+
+    sess = Session(ssh, opts.idle, opts.debug, markers=True,
+                   plain=opts.plain, welcome=not opts.no_welcome, prompt=not opts.no_prompt)
+
+    rc = 0
+    try:
+        sess.handshake()
+        sess.welcome()
+        for c in cmds:
+            rc = sess.run(c)
+            if rc != 0 and not opts.keep_going:
+                break
+        if opts.stay:
+            return sess.interact()
+        sess.close()
+        return rc
+    except EOFError:
+        # ssh / リモートシェルが先に終了した (認証失敗、コマンド内 exit など)
+        return sess.reap()
+    except Timeout as e:
+        sys.stderr.write(f"sshauto.py: idle timeout ({e})\n")
+        sess.kill()
+        return EXIT_TIMEOUT
+    except KeyboardInterrupt:
+        sess.kill()
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

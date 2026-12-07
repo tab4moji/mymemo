@@ -478,4 +478,66 @@ WT       : Microsoft.WindowsTerminal: 1.25.3131.0
 PS C:\>
 ```
 
+### IME自動OFF
+
+```powershell:IME自動OFF
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+[StructLayout(LayoutKind.Sequential)]
+public struct LASTINPUTINFO2 {
+    public uint cbSize;
+    public uint dwTime;
+}
+
+public static class ImeProbe2 {
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("imm32.dll")]
+    public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetLastInputInfo(ref LASTINPUTINFO2 plii);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetTickCount();
+
+    public static string DebugIdle(out uint idleMs) {
+        var lii = new LASTINPUTINFO2 { cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO2)) };
+        bool ok = GetLastInputInfo(ref lii);
+        uint now = GetTickCount();
+        idleMs = ok ? unchecked(now - lii.dwTime) : 0;
+        return $"ok={ok}, now={now}, dwTime={lii.dwTime}, idle={idleMs}ms";
+    }
+}
+"@
+
+$WM_IME_CONTROL    = 0x0283
+$IMC_GETOPENSTATUS = [IntPtr]0x0005
+$IMC_SETOPENSTATUS = [IntPtr]0x0006
+
+while ($true) {
+    [uint32]$idle = 0
+    $info = [ImeProbe2]::DebugIdle([ref]$idle)
+    Write-Host $info
+
+    if ($idle -ge 3000) {
+        $fg = [ImeProbe2]::GetForegroundWindow()
+        $imeWnd = [ImeProbe2]::ImmGetDefaultIMEWnd($fg)
+        if ($imeWnd -ne [IntPtr]::Zero) {
+            $isOpen = [ImeProbe2]::SendMessage($imeWnd, $WM_IME_CONTROL, $IMC_GETOPENSTATUS, [IntPtr]::Zero)
+            if ($isOpen -ne [IntPtr]::Zero) {
+                [void][ImeProbe2]::SendMessage($imeWnd, $WM_IME_CONTROL, $IMC_SETOPENSTATUS, [IntPtr]::Zero)
+            }
+        }
+    }
+    Start-Sleep -Milliseconds 500
+}
+```
+
 ##
