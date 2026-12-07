@@ -524,7 +524,6 @@ $IMC_SETOPENSTATUS = [IntPtr]0x0006
 while ($true) {
     [uint32]$idle = 0
     $info = [ImeProbe2]::DebugIdle([ref]$idle)
-    Write-Host $info
 
     if ($idle -ge 3000) {
         $fg = [ImeProbe2]::GetForegroundWindow()
