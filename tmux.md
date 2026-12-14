@@ -6,7 +6,10 @@
 
 ```config
 # 目的と機能: tmux Nerd Font対応およびモダンUI化設定 (Pill/カプセル型・即時決定誤爆防止策)
-# 履歴: 20 2026-12-03 Ctrl-Z 連打時の suspend-client を抑止し Prefix 待機状態を維持するよう変更
+# 履歴: 23 2026-12-14 全メニューに -O を付け、マウスを動かしただけでメニューが閉じないようにした
+#       22 2026-12-14 メニューをマウスボタンを離したとき(MouseUp)に開くよう変更。押したままドラッグせずクリックで選べる
+#       21 2026-12-14 ステータス右の日付をクリックすると祝日入りカレンダー(tmux-calendar.py)を tmux メニューで表示
+#       20 2026-12-03 Ctrl-Z 連打時の suspend-client を抑止し Prefix 待機状態を維持するよう変更
 #       19 2026-11-28 コピーモード右クリックメニューを「Copy to host (OSC52)」と「Copy to Windows (clip.exe)」の2択に分割(wt.exeのOSC 52固まり対策)
 #       18 2026-11-23 「Paste from Windows」を tmux-winpaste.bash に分離。ssh経由時は ssh_cli.py のクリップボードブリッジから取得
 #       17 2026-11-23 ssh先でもコピーできるよう「Copy to Windows」をOSC 52化。「Paste from Windows」はssh経由時に案内表示・末尾改行を付けない。terminal-features/overridesを添字指定にして再読込時の重複と上書き消失を解消
@@ -107,7 +110,7 @@ set-option -g status-left "#[range=user|session_menu]#{?client_prefix,#{E:@statu
 
 # 右側 (IME + Time) - 独立したカプセル
 set-option -g status-right-length 100
-set-option -g status-right "#[fg=#{@unselectable_bg},bg=default]#[fg=#{@status_fg},bg=#{@unselectable_bg}]󱛡 %m/%d %H:%M #[fg=#{@unselectable_bg},bg=default]"
+set-option -g status-right "#[fg=#{@unselectable_bg},bg=default]#[fg=#{@status_fg},bg=#{@unselectable_bg}]#[range=user|calendar]󱛡 %m/%d %H:%M #[norange]#[fg=#{@unselectable_bg},bg=default]"
 
 # ウィンドウ一覧用
 ## 隙間（セパレータ）無し
@@ -128,13 +131,15 @@ set-window-option -g window-status-format "#{?window_bell_flag,#[fg=black]#[bg=#
 set -g mouse on
 
 # --- 1. 通常時の右クリックメニュー (Root Context) ---
-bind-key -n MouseDown3Pane display-menu -x M -y M -T " 󰍽 Context Menu " \
+# 押した瞬間ではなく離したときに開く(押したままドラッグして選ぶ必要をなくし、開いた後にクリックで選ぶ)
+unbind-key -n MouseDown3Pane
+bind-key -n MouseUp3Pane display-menu -O -x M -y M -T " 󰍽 Context Menu " \
   "󰌑 Enter"                            n  "send-keys Enter" \
   "󰼨 Ctrl-P"                           ^  "send-keys C-p" \
   "󰼧 Ctrl-N"                           v  "send-keys C-n" \
   "󱊷 Escape"                           e  "send-keys Escape" \
   "󰅙 Ctrl-C"                           C  "send-keys C-c" \
-  "󰍜 More Keys >"                      k  "display-menu -x M -y M -T \" 󰌌 Soft Keyboard \" \
+  "󰍜 More Keys >"                      k  "display-menu -O -x M -y M -T \" 󰌌 Soft Keyboard \" \
     \"󰌒 Tab\" t \"send-keys Tab\" \
     \"󰌍 Backspace\" b \"send-keys BSpace\" \
     \"󰆴 Delete\" x \"send-keys DC\" \
@@ -149,12 +154,15 @@ bind-key -n MouseDown3Pane display-menu -x M -y M -T " 󰍽 Context Menu " \
     \"󰜰 Home\" ^ \"send-keys Home\" \
     \"󰜱 End\" $ \"send-keys End\" \
     \"\" \
-    \"󰘖 F-Keys...\" f \"display-menu -x M -y M -T \\\" 󰘖 Function Keys \\\" \\\"F1\\\" \\\"\\\" \\\"send-keys F1\\\" \\\"F5\\\" \\\"\\\" \\\"send-keys F5\\\" \\\"F12\\\" \\\"\\\" \\\"send-keys F12\\\"\"" \
+    \"󰘖 F-Keys...\" f \"display-menu -O -x M -y M -T \\\" 󰘖 Function Keys \\\" \\\"F1\\\" \\\"\\\" \\\"send-keys F1\\\" \\\"F5\\\" \\\"\\\" \\\"send-keys F5\\\" \\\"F12\\\" \\\"\\\" \\\"send-keys F12\\\"\"" \
   "" \
   "󰅍 Paste [#{=20:buffer_sample}...]" p  paste-buffer \
   "󰖳 Paste from Windows"               P  "run-shell 'bash ~/myworks/rcs/tmux-winpaste.bash #{client_pid} #{pane_id}'" \
   "" \
   "󰚩 Toggle Gemini CLI"                y  "send-keys C-y" \
+  "" \
+  "󰉋 yazi 起動"                        z  "if-shell -F '#{m:*sh,#{pane_current_command}}' 'send-keys yazi Enter' 'display-popup -E -w 90% -h 90% -d \"#{pane_current_path}\" yazi'" \
+  "󰅖 yazi 終了"                        Z  "if-shell -F '#{==:#{pane_current_command},yazi}' 'send-keys Escape ; run-shell -d 0.3 \"\" ; send-keys Escape ; run-shell -d 0.3 \"\" ; send-keys q' 'display-message \"このペインで yazi は動いていない\"'" \
   "" \
   "󰆏 Copy Mode"                        c  copy-mode \
   "" \
@@ -165,7 +173,8 @@ bind-key -n MouseDown3Pane display-menu -x M -y M -T " 󰍽 Context Menu " \
   "󰗽 Logout Window shell"              d  "send-keys C-d" \
 
 # --- 2. コピーモード（選択中）の右クリックメニュー ---
-bind-key -T copy-mode-vi MouseDown3Pane display-menu -x M -y M -T " 󰆏 Copy Mode " \
+unbind-key -T copy-mode-vi MouseDown3Pane
+bind-key -T copy-mode-vi MouseUp3Pane display-menu -O -x M -y M -T " 󰆏 Copy Mode " \
   "󰆏 Copy"              y  "send-keys -X copy-selection-and-cancel" \
   "󰖳 Copy to host (OSC52)"       Y  "send-keys -X copy-pipe-and-cancel \"tmux load-buffer -w -b osc52 -\"" \
   "󰖳 Copy to Windows (clip.exe)" W  "send-keys -X copy-pipe-and-cancel \"iconv -c -f utf-8 -t utf-16le | /mnt/c/Windows/System32/clip.exe\"" \
@@ -173,7 +182,8 @@ bind-key -T copy-mode-vi MouseDown3Pane display-menu -x M -y M -T " 󰆏 Copy Mo
   "" \
   "󰅙 Cancel"            q  "send-keys -X cancel" \
 
-bind-key -T copy-mode MouseDown3Pane display-menu -x M -y M -T " 󰆏 Copy Mode " \
+unbind-key -T copy-mode MouseDown3Pane
+bind-key -T copy-mode MouseUp3Pane display-menu -O -x M -y M -T " 󰆏 Copy Mode " \
   "󰆏 Copy"              y  "send-keys -X copy-selection-and-cancel" \
   "󰖳 Copy to host (OSC52)"       Y  "send-keys -X copy-pipe-and-cancel \"tmux load-buffer -w -b osc52 -\"" \
   "󰖳 Copy to Windows (clip.exe)" W  "send-keys -X copy-pipe-and-cancel \"iconv -c -f utf-8 -t utf-16le | /mnt/c/Windows/System32/clip.exe\"" \
@@ -192,14 +202,20 @@ unbind-key -n MouseDown3Status
 # ホスト名など、range外の左端をクリックした場合は何もしない
 unbind-key -n MouseDown1StatusLeft
 
-# range部分(session_menu)またはウィンドウタブをクリックした場合の処理
-# 条件: クリックされた範囲が 'session_menu' ならメニューを展開。それ以外(ウィンドウなど)なら標準のタブ切り替えを行う
-bind-key -n MouseDown1Status if -F '#{==:#{mouse_status_range},session_menu}' \
-  'display-menu -T "#[align=centre] #{session_name} " -t = -x M -y W \
+# range部分(session_menu/calendar)またはウィンドウタブをクリックした場合の処理
+# 条件: クリックされた範囲が 'session_menu' ならメニューを展開、'calendar' ならカレンダーを tmux メニューで表示。それ以外(ウィンドウなど)なら標準のタブ切り替えを行う
+# メニューはボタンを離したとき(MouseUp1Status)に開く。押したとき(MouseDown1Status)はウィンドウのタブ切り替えだけ
+bind-key -n MouseDown1Status if -F '#{||:#{==:#{mouse_status_range},session_menu},#{==:#{mouse_status_range},calendar}}' \
+  '' \
+  'select-window -t ='
+bind-key -n MouseUp1Status if -F '#{==:#{mouse_status_range},session_menu}' \
+  'display-menu -O -T "#[align=centre] #{session_name} " -t = -x M -y W \
     " New Window"     w new-window \
     "" \
     "󰗽 Detach TMUX"    d detach-client' \
-  'select-window -t ='
+  { if -F '#{==:#{mouse_status_range},calendar}' \
+      { run-shell -b 'python3 ~/myworks/rcs/tmux-calendar.py --menu "#{client_name}"' } \
+      { } }
 ```
 
 ```bash:tmux-winpaste.bash
@@ -243,6 +259,172 @@ else
 fi
 
 tmux paste-buffer -p -d -b "$buf" ${pane_id:+-t "$pane_id"}
+```
+
+```python:tmux-calendar.py
+#!/usr/bin/env python3
+# 目的: tmux のステータスバーの日付をクリックしたときに出す、コンパクトな月カレンダー(tmux メニュー)
+#       - 日曜始まり。土曜は青、日曜と日本の祝日は赤(赤が優先)。今日は反転表示
+#       - 祝日は外部モジュールなしで法律の規則から計算する(振替休日・国民の休日も含む)
+#       - メニューのキー h: 前月  l: 翌月  k: 前年  j: 翌年  t: 今月  q/Esc: 閉じる
+# 使い方: tmux-calendar.py --menu <client_name> [YYYY MM]   (.tmux.conf の run-shell から呼ぶ)
+#         tmux-calendar.py [YYYY MM]                        (端末に表示。確認用)
+# 履歴: 6 2026-12-14 必ず6週表示(足りない週は空行)
+#       5 2026-12-14 必ず5週表示(6週目は1週目の空きに回す)。-O でマウス移動で閉じないように
+#       4 2026-12-14 メニューの並びを 祝日説明→カレンダー の順に変更
+#       3 2026-12-14 メニューの右端を日付カプセルの右端にそろえる
+#       2 2026-12-14 display-popup から display-menu(tmux メニュー)に変更
+#       1 2026-12-14 初版
+
+import calendar
+import datetime as dt
+import os
+import shlex
+import subprocess
+import sys
+
+# 端末用(ANSI)と tmux メニュー用(#[...])の色
+ANSI = dict(red="\x1b[91m", blue="\x1b[94m", dim="\x1b[2m", rev="\x1b[7m", rst="\x1b[0m")
+TMUX = dict(red="#[fg=red]", blue="#[fg=blue]", dim="", rev="#[reverse]", rst="#[fg=default,noreverse]")
+
+
+def nth_monday(y, m, n):
+    first = dt.date(y, m, 1)
+    return first + dt.timedelta(days=(7 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def equinox(y, base):
+    # 1980〜2099年で使える近似式
+    return int(base + 0.242194 * (y - 1980) - (y - 1980) // 4)
+
+
+def base_holidays(y):
+    """振替休日・国民の休日を除く祝日 {date: 名前}"""
+    d = dt.date
+    h = {d(y, 1, 1): "元日"}
+    h[nth_monday(y, 1, 2) if y >= 2000 else d(y, 1, 15)] = "成人の日"
+    h[d(y, 2, 11)] = "建国記念の日"
+    if y >= 2020:
+        h[d(y, 2, 23)] = "天皇誕生日"
+    h[d(y, 3, equinox(y, 20.8431))] = "春分の日"
+    h[d(y, 4, 29)] = "昭和の日" if y >= 2007 else "みどりの日"
+    h[d(y, 5, 3)] = "憲法記念日"
+    if y >= 2007:
+        h[d(y, 5, 4)] = "みどりの日"
+    h[d(y, 5, 5)] = "こどもの日"
+    # 海の日・山の日・スポーツの日は東京五輪の年に移動した
+    umi = {2020: d(2020, 7, 23), 2021: d(2021, 7, 22)}
+    yama = {2020: d(2020, 8, 10), 2021: d(2021, 8, 8)}
+    sports = {2020: d(2020, 7, 24), 2021: d(2021, 7, 23)}
+    if y >= 2003:
+        h[umi.get(y, nth_monday(y, 7, 3))] = "海の日"
+    if y >= 2016:
+        h[yama.get(y, d(y, 8, 11))] = "山の日"
+    h[nth_monday(y, 9, 3) if y >= 2003 else d(y, 9, 15)] = "敬老の日"
+    h[d(y, 9, equinox(y, 23.2488))] = "秋分の日"
+    h[sports.get(y, nth_monday(y, 10, 2) if y >= 2000 else d(y, 10, 10))] = (
+        "スポーツの日" if y >= 2020 else "体育の日")
+    h[d(y, 11, 3)] = "文化の日"
+    h[d(y, 11, 23)] = "勤労感謝の日"
+    if 1989 <= y <= 2018:
+        h[d(y, 12, 23)] = "天皇誕生日"
+    if y == 2019:
+        h[d(2019, 5, 1)] = "即位の日"
+        h[d(2019, 10, 22)] = "即位礼正殿の儀"
+    return h
+
+
+def holidays(y):
+    h = base_holidays(y)
+    one = dt.timedelta(days=1)
+    # 国民の休日: 前日と翌日が祝日に挟まれた平日
+    for day in sorted(h):
+        mid = day + one
+        if mid not in h and mid + one in h and mid.weekday() != 6:
+            h[mid] = "国民の休日"
+    # 振替休日: 日曜の祝日のあと、最初の祝日でない日
+    for day in sorted(h):
+        if day.weekday() == 6 and h[day] != "振替休日":
+            sub = day + one
+            while sub in h:
+                sub += one
+            h[sub] = "振替休日"
+    return h
+
+
+def render(y, m, today, c):
+    """週の行のリストと、その月の祝日の行のリストを返す"""
+    hol = {k: v for k, v in holidays(y).items() if k.month == m}
+    weeks = [c["red"] + " 日" + c["rst"] + " 月 火 水 木 金" + c["blue"] + " 土" + c["rst"]]
+    rows = calendar.Calendar(firstweekday=6).monthdatescalendar(y, m)  # 日曜始まり
+    # 月によって高さが変わらないよう、足りない週は空行で埋めて必ず6週で表示する
+    while len(rows) < 6:
+        rows.append([dt.date(1, 1, 1)] * 7)
+    for week in rows:
+        line = ""
+        for i, day in enumerate(week):
+            if day.month != m:
+                line += "   "
+                continue
+            color = c["red"] if (i == 0 or day in hol) else c["blue"] if i == 6 else ""
+            cell = f"{day.day:2d}"
+            if day == today:
+                cell = c["rev"] + cell
+            line += " " + color + cell + c["rst"]
+        weeks.append(line)
+    names = [f"{c['red']}{day.day:3d}{c['rst']} {c['dim']}{name}{c['rst']}" for day, name in sorted(hol.items())]
+    return weeks, names
+
+
+# 日付カプセルのすぐ上: 右端の丸い端(1桁)を除いた位置にメニューの右端をそろえ、ステータス行の真上に出す
+X_POS = "#{e|-:#{e|-:#{client_width},#{popup_width}},1}"
+
+
+def shift(y, m, months):
+    n = y * 12 + (m - 1) + months
+    return n // 12, n % 12 + 1
+
+
+def show_menu(client, y, m, today):
+    weeks, names = render(y, m, today, TMUX)
+    me = shlex.quote(os.path.abspath(__file__))
+
+    def go(yy, mm):
+        return f"run-shell -b \"python3 {me} --menu {shlex.quote(client)} {yy} {mm}\""
+
+    items = []
+    if names:
+        for line in names:
+            items += ["-" + line, "", ""]  # 先頭の - で選択不可(薄く表示)
+        items += [""]
+    for line in weeks:
+        items += [line, "", ""]  # 選んでも何もしない行
+    items += [""]
+    items += ["‹ 前月", "h", go(*shift(y, m, -1)), "› 翌月", "l", go(*shift(y, m, 1)),
+              "« 前年", "k", go(y - 1, m), "» 翌年", "j", go(y + 1, m)]
+    if (y, m) != (today.year, today.month):
+        items += ["󰃭 今月", "t", go(today.year, today.month)]
+    subprocess.run(["tmux", "display-menu", "-O", "-c", client, "-T", f"#[align=centre] 󱛡 {y}年{m}月 ",
+                    "-x", X_POS, "-y", "S", "--", *items], check=False)
+
+
+def main():
+    today = dt.date.today()
+    args = sys.argv[1:]
+    client = None
+    if args[:1] == ["--menu"]:
+        client, args = args[1], args[2:]
+    y, m = (int(args[0]), int(args[1])) if len(args) >= 2 else (today.year, today.month)
+    if client:
+        show_menu(client, y, m, today)
+    else:
+        weeks, names = render(y, m, today, ANSI)
+        print(f"{y}年{m}月".center(18))
+        print("\n".join(weeks + names))
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ##### Windows Terminal 側の設定
