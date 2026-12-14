@@ -138,7 +138,37 @@ index a30250a..f091c20 100644
  }
 ```
 
-#### 4. 起動時の注意点
+#### 4. VT 切り替え復帰・終了時クラッシュ修正パッチ
+`Ctrl + Alt + F2` 等で別 VT へ切り替えた後に `Ctrl + Alt + F1` へ戻ると画面が固まる問題およびサービス停止時の `SIGSEGV` に対し、以下を適用しています：
+- `fbdev_video.c`: `display_deactivate_force` / `err_close` で借用中の `dfb->fd` を閉じないようにし、復帰時に `DISPLAY_NEED_REDRAW` を立てて `bbulk` の全再描画を強制。
+- `fbdev_render.c`: `!fbdev->map` 時の null ガードを追加。
+- `seat.c`: `kmscon_seat_remove_video` のリスト走査を `shl_dlist_for_each_safe` に変更。
+
+#### 5. `Menu/Help + カーソルキー` で `Home / End / PgUp / PgDn`（`Ctrl + End` 対応）
+Pomera DM200 の `Menu/Help` キー（`KEY_LEFTMETA` / `SHL_LOGO_MASK`）とカーソルキーの同時押しを `input_uxkb.c` で変換し、`libtsm` の `Home` / `End` も修飾キー付きエスケープ（`vte_write_arrow`）を送出するようにしています。
+
+| Pomera キー操作 | 変換後 | 修飾キー併用 |
+| :--- | :--- | :--- |
+| **`Menu/Help + ←`** | `Home` | `Ctrl + Menu/Help + ←` → `Ctrl + Home` (`\e[1;5H`) |
+| **`Menu/Help + →`** | `End` | `Ctrl + Menu/Help + →` → `Ctrl + End` (`\e[1;5F`) |
+| **`Menu/Help + ↑`** | `PgUp` | `Shift + Menu/Help + ↑` → `kmscon` スクロールバック上 |
+| **`Menu/Help + ↓`** | `PgDn` | `Shift + Menu/Help + ↓` → `kmscon` スクロールバック下 |
+
+#### 6. 8×10 キーマトリクスのアンチゴースト＆ロールオーバー救済パッチ
+Pomera DM200 の `tc3589x-keypad` はダイオード無しマトリクスのため、たとえば `s, d, f` を順番に押したままにすると 2×2 矩形の 4 頂点目にあたる `z` が回り込みで誤入力される（`sdzf`）現象が起きます。
+`input_uxkb.c` に実機デバイスツリー由来の 75 キー `(Row, Col)` テーブルを組み込み、`"tc3589x-keypad"` / `"keyd virtual keyboard"` に対してのみ以下を自動有効化しています（`tty1` のログイン・パスワード入力時から有効）：
+- 押下中キーと 2×2 矩形の 3・4 頂点目を形成した瞬間のみ一時保留し、ゴースト文字（`z` 等）の誤出力を完全に遮断。
+- ロールオーバー打ちで先のキー（`s` や `d`）が離れて回り込みが解消した瞬間に、残っている本物のキー（`f`）だけを確定出力（通常の 1〜2 キー入力や非矩形 3 キー入力は遅延 0）。
+
+#### 7. Sixel / Kitty Graphics Protocol による画像表示対応
+`kmscon` 本体（`src/gfx.c` / `fbdev_render.c` / `drm2d_render.c` / `pty.c` / `libtsm`）に以下を組み込み、端末上での直接画像表示に対応しています：
+- **DA1 応答**: `\e[?62;1;4;6;9;15c`（VT220+ / Sixel `;4` 広告）
+- **実ピクセルサイズ通知**: `kmscon_pty_open` / `kmscon_pty_resize` で `TIOCSWINSZ` の `ws_xpixel` / `ws_ypixel` を設定し、`CSI 14t` / `16t` にも応答
+- **Sixel (`DCS ... q ... ST`)**: VT340 既定 16 色・RGB/HLS・RLE・透過 (`p2=1`) に対応（`tmux 3.5a` のネイティブ Sixel 中継越しでも動作）
+- **Kitty Graphics Protocol (`APC G ... ST`)**: `a=q` / `a=t` / `a=T` / `a=p` / `a=d`・チャンク分割 (`m=1/0`)・`f=24/32/100 (PNG)`・`o=z` (zlib 圧縮) に対応
+- **32bpp 直接描画と残像対策**: `fbdev` / `drm2d` に 32bpp アルファ合成 `blit_rgba()` を追加し、スクロール追従・画面/行消去・テキスト上書き・代替画面切替・同一位置上書き（`mpv --vo=sixel` / `yazi` 等）で自動クリア
+
+#### 8. 起動時の注意点
 1. **`--no-drm` を指定する**:
    DRM/KMS 直接モード (`drm2d`) よりも、32bpp ネイティブフレームバッファ (`rockchipdrmfb`) を使う `--no-drm` の方が安定して画面を初期化できます。
 2. **`--gpus=primary` は指定しない**:
@@ -400,19 +430,23 @@ sudo systemctl start kmsconvt@tty1.service
 
 これで、電源投入時から VT 切り替え操作なしで、自動的に美しい HackGen35 フォントのコンソールが画面いっぱいに表示されます。
 
-※ **フォントサイズ変更ショートカット**:
-- `Ctrl + ;`（または `Ctrl + Shift + ;`）: 拡大
-- `Ctrl + -`: 縮小
-- `Ctrl + 0`: デフォルトサイズ (`14`) にリセット（※`--grab-zoom-reset` パッチ組み込み済み）
+※ **主なショートカット（パッチ組み込み済み）**:
+- **フォントサイズ変更**: `Ctrl + ;`（拡大）、`Ctrl + -`（縮小）、`Ctrl + 0`（デフォルトサイズ `14` にリセット）
+- **ナビゲーション**: `Menu/Help + ←/→/↑/↓`（`Home` / `End` / `PgUp` / `PgDn`）、`Ctrl + Menu/Help + ←/→`（`Ctrl + Home` / `Ctrl + End`）、`Shift + Menu/Help + ↑/↓`（スクロールバック）
+- **VT 切り替え**: `Ctrl + Alt + F1` / `F2`（復帰時の画面固まり修正済み）
 
 ---
 
-### 動作確認 (256色テスト)
+### 動作確認 (256色・Sixel テスト)
 
-ログイン後、以下のコマンドで 256 色のカラーバーを表示して確認できます：
+ログイン後、以下のコマンドで 256 色カラーバーおよび Sixel 画像表示を確認できます：
 
 ```bash
+# 256色テスト
 bash -c 'for i in {0..255}; do printf "\x1b[48;5;%dm%3d\x1b[0m " "$i"; (((i+1)%16==0)) && echo; done'
+
+# Sixel カラーバー表示テスト (追加ツール不要・tmux 内外どちらも可)
+printf '\033P0;1q"1;1;240;72#1;2;100;0;0!240~-!240~-!240~-!240~-#2;2;0;100;0!240~-!240~-!240~-!240~-#3;2;0;0;100!240~-!240~-!240~-!240~\033\\\n'
 ```
 
 ---
@@ -521,13 +555,18 @@ chmod +x ~/.local/bin/tmux-status-right
 
 #### 4. `~/.tmux.conf` の設定
 - `Ctrl+b`（他アプリ）や `Ctrl+z`（SSH 先の `tmux` 等）と衝突しないよう、手元 `tmux` のプレフィックスを **`Ctrl+\` (`C-\`)** に設定
-- `default-command` でペイン内のみ `tmux-uim-fep` を起動
-- 最下段 1 行のみに左「`mozc[...]`」、右「`MM/DD HH:MM JST 󰁾 xx%`」を表示（`0:bash` 等のウィンドウ一覧は非表示）
+- `default-command` でペイン内のみ `tmux-uim-fep` を起動（5 秒無入力自動 OFF を使う場合は `~/.local/bin/tmux-uim-idle-watch` を併用）
+- `terminal-features` に `,xterm-256color:sixel` および `allow-passthrough on` を設定し、`tmux` 内でも Sixel / Kitty 画像表示を有効化
+- 最下段 1 行ステータスバーの左側に変換候補（通常時は空）、右側に IME 状態バッジ（` Ａ ` / ` あ `）と `MM/DD HH:MM JST 󰁾 xx%` を表示（`0:bash` 等のウィンドウ一覧は非表示）
 
 ```tmux
 # Default terminal
 set -g default-terminal "tmux-256color"
 set -ga terminal-overrides ",xterm-256color:Tc"
+
+# Sixel & Kitty passthrough
+set -as terminal-features ",xterm-256color:sixel"
+set -g allow-passthrough on
 
 # Use Ctrl+\ as prefix so Ctrl+b and Ctrl+z (remote tmux) pass through cleanly
 unbind C-b
@@ -538,17 +577,17 @@ bind "C-\\" send-prefix
 # Run uim-fep (mozc) inside tmux panes only
 set-option -g default-command "$HOME/.local/bin/tmux-uim-fep"
 
-# Bottom-most 1 line status bar: <<mozc    JST time + battery>>
+# Bottom-most 1 line status bar: <<candidates(if any)    IME + JST time + battery>>
 set -g status on
 set -g status-position bottom
 set -g status-interval 10
 set -g status-style "bg=colour235,fg=colour255"
 
 set -g status-left-length 80
-set -g status-left "#[fg=colour46,bold]#(cat /tmp/uim-fep-status-#{s/%//:pane_id} 2>/dev/null || echo 'mozc')#[default] "
+set -g status-left "#[fg=colour46,bold]#(sed -E 's/^[^ []+[[]+[^]]*[]][ ]*//; s/^mozc$//' /tmp/uim-fep-status-#{s/%//:pane_id} 2>/dev/null)#[default]"
 
 set -g status-right-length 50
-set -g status-right "#[fg=colour220]#($HOME/.local/bin/tmux-status-right)#[default]"
+set -g status-right "#(grep -qE '^[^ []+[[]Mz[^-a ]' /tmp/uim-fep-status-#{s/%//:pane_id} 2>/dev/null && printf '\\043[bg=colour231,fg=colour235,bold] あ \\043[default]\\n' || printf '\\043[bg=colour235,fg=colour220,bold] Ａ \\043[default]\\n') #[fg=colour220]#($HOME/.local/bin/tmux-status-right)#[default]"
 
 # Hide window list (no 0:bash)
 set -g window-status-format ""

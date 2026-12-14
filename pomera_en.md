@@ -141,7 +141,37 @@ index a30250a..f091c20 100644
  }
 ```
 
-#### 4. Precautions during startup
+#### 4. VT switch recovery and shutdown crash fix
+To fix the screen freeze when returning to `tty1` after switching to another VT (`Ctrl + Alt + F2` → `Ctrl + Alt + F1`) and a `SIGSEGV` during service shutdown:
+- `fbdev_video.c`: Keep the borrowed `dfb->fd` open in `display_deactivate_force` / `err_close` and set `DISPLAY_NEED_REDRAW` on activation so `bbulk` performs a full redraw upon VT return.
+- `fbdev_render.c`: Add `!fbdev->map` null guards.
+- `seat.c`: Use `shl_dlist_for_each_safe` in `kmscon_seat_remove_video`.
+
+#### 5. `Menu/Help + Arrow keys` for `Home / End / PgUp / PgDn` (with `Ctrl + End` support)
+The Pomera DM200 `Menu/Help` key (`KEY_LEFTMETA` / `SHL_LOGO_MASK`) combined with arrow keys is remapped in `input_uxkb.c`, and `libtsm` emits modifier-aware sequences (`vte_write_arrow`) for `Home` and `End`:
+
+| Pomera Key Combo | Mapped Key | With Modifiers |
+| :--- | :--- | :--- |
+| **`Menu/Help + ←`** | `Home` | `Ctrl + Menu/Help + ←` → `Ctrl + Home` (`\e[1;5H`) |
+| **`Menu/Help + →`** | `End` | `Ctrl + Menu/Help + →` → `Ctrl + End` (`\e[1;5F`) |
+| **`Menu/Help + ↑`** | `PgUp` | `Shift + Menu/Help + ↑` → `kmscon` scrollback page up |
+| **`Menu/Help + ↓`** | `PgDn` | `Shift + Menu/Help + ↓` → `kmscon` scrollback page down |
+
+#### 6. 8×10 Key-Matrix Anti-Ghosting & Roll-Over De-Ghosting
+Because the Pomera DM200 `tc3589x-keypad` is a diode-less matrix, pressing `s`, `d`, and `f` without releasing creates a 2×2 electrical sneak path that ghosts `z` (`sdzf`).
+`input_uxkb.c` embeds the 75-key `(Row, Col)` table from the device tree and automatically enables matrix filtering for `"tc3589x-keypad"` and `"keyd virtual keyboard"` (active right from the `tty1` login/password prompt):
+- Holds newly pressed keys that complete a 2×2 rectangle so ghost characters (`z`, etc.) are never emitted.
+- During natural roll-over typing, as soon as an earlier key (`s` or `d`) is released and the sneak path breaks, the remaining real key (`f`) is immediately emitted (0 ms latency for normal 1–2 key and non-rectangular 3+ key presses).
+
+#### 7. Sixel & Kitty Graphics Protocol Image Support
+Inline image rendering is built into `kmscon` (`src/gfx.c`, `fbdev_render.c`, `drm2d_render.c`, `pty.c`, `libtsm`):
+- **DA1 response**: `\e[?62;1;4;6;9;15c` (VT220+ advertising Sixel `;4`)
+- **Pixel window size**: Sets `ws_xpixel` / `ws_ypixel` in both `kmscon_pty_open` and `kmscon_pty_resize`, and responds to `CSI 14t` / `16t`
+- **Sixel (`DCS ... q ... ST`)**: VT340 16-color default palette, RGB/HLS, RLE, and transparency (`p2=1`), compatible with `tmux 3.5a` native Sixel relay
+- **Kitty Graphics Protocol (`APC G ... ST`)**: `a=q/t/T/p/d`, chunked transfer (`m=1/0`), `f=24/32/100 (PNG)`, and `o=z` (zlib)
+- **32bpp blitting & cleanup**: Adds 32bpp alpha-blending `blit_rgba()` to `fbdev` / `drm2d`, with scroll tracking, screen/line erase, text overwrite, alt-screen, and overlapping replacement cleanup (`mpv --vo=sixel`, `yazi`, etc.)
+
+#### 8. Precautions during startup
 1. **Specify `--no-drm`**:
    The `--no-drm` option, which uses the 32bpp native framebuffer (`rockchipdrmfb`), is more stable for screen initialization than the direct DRM/KMS mode (`drm2d`).
 2. **Do NOT specify `--gpus=primary`**:
@@ -403,19 +433,23 @@ sudo systemctl start kmsconvt@tty1.service
 
 This allows the beautiful HackGen35 font console to be displayed instantly on the full screen upon startup, without manual VT switching.
 
-*Note: **Font size change shortcuts**:
-- `Ctrl + ;` (or `Ctrl + Shift + ;`): Zoom in
-- `Ctrl + -`: Zoom out
-- `Ctrl + 0`: Reset to default size (`14`) (※ with `--grab-zoom-reset` patch integrated)*
+*Note: **Built-in shortcuts**:
+- **Font zoom**: `Ctrl + ;` (zoom in), `Ctrl + -` (zoom out), `Ctrl + 0` (reset to default size `14`)
+- **Navigation**: `Menu/Help + ←/→/↑/↓` (`Home` / `End` / `PgUp` / `PgDn`), `Ctrl + Menu/Help + ←/→` (`Ctrl + Home` / `Ctrl + End`), `Shift + Menu/Help + ↑/↓` (scrollback)
+- **VT switching**: `Ctrl + Alt + F1` / `F2` (screen freeze on return fixed)*
 
 ---
 
-### Operation Check (256 Color Test)
+### Operation Check (256 Color & Sixel Test)
 
-After logging in, you can check by displaying a 256-color bar with the following command:
+After logging in, you can verify 256-color rendering and Sixel graphics with the following commands:
 
 ```bash
+# 256-color test
 bash -c 'for i in {0..255}; do printf "\x1b[48;5;%dm%3d\x1b[0m " "$i"; (((i+1)%16==0)) && echo; done'
+
+# Sixel color-bar test (no extra tools required; works both inside and outside tmux)
+printf '\033P0;1q"1;1;240;72#1;2;100;0;0!240~-!240~-!240~-!240~-#2;2;0;100;0!240~-!240~-!240~-!240~-#3;2;0;0;100!240~-!240~-!240~-!240~\033\\\n'
 ```
 
 ---
@@ -524,13 +558,18 @@ chmod +x ~/.local/bin/tmux-status-right
 
 #### 4. `.tmux.conf` configuration
 - Set the `tmux` prefix to **`Ctrl+\` (`C-\`)** to avoid conflict with `Ctrl+b` (other apps) and `Ctrl+z` (remote `tmux`, etc.).
-- Configure `default-command` to launch `tmux-uim-fep` only inside panes.
-- Display only one line at the bottom: left side shows `[mozc...]`, right side shows `[MM/DD HH:MM JST 󰁾 xx%]` (hiding the window list like `0:bash`).
+- Configure `default-command` to launch `tmux-uim-fep` only inside panes (optionally paired with `~/.local/bin/tmux-uim-idle-watch` for 5-second idle auto-OFF).
+- Enable `,xterm-256color:sixel` in `terminal-features` and `allow-passthrough on` for Sixel / Kitty image display inside `tmux`.
+- Display only one line at the bottom: left side shows conversion candidates only while converting, right side shows the IME badge (` Ａ ` / ` あ `) next to `MM/DD HH:MM JST 󰁾 xx%` (hiding the window list like `0:bash`).
 
 ```tmux
 # Default terminal
 set -g default-terminal "tmux-256color"
 set -ga terminal-overrides ",xterm-256color:Tc"
+
+# Sixel & Kitty passthrough
+set -as terminal-features ",xterm-256color:sixel"
+set -g allow-passthrough on
 
 # Use Ctrl+\ as prefix so Ctrl+b and Ctrl+z (remote tmux) pass through cleanly
 unbind C-b
@@ -541,17 +580,17 @@ bind "C-\\" send-prefix
 # Run uim-fep (mozc) inside tmux panes only
 set-option -g default-command "$HOME/.local/bin/tmux-uim-fep"
 
-# Bottom-most 1 line status bar: <<mozc    JST time + battery>>
+# Bottom-most 1 line status bar: <<candidates(if any)    IME + JST time + battery>>
 set -g status on
 set -g status-position bottom
 set -g status-interval 10
 set -g status-style "bg=colour235,fg=colour255"
 
 set -g status-left-length 80
-set -g status-left "#[fg=colour46,bold]#(cat /tmp/uim-fep-status-#{s/%//:pane_id} 2>/dev/null || echo 'mozc')#[default] "
+set -g status-left "#[fg=colour46,bold]#(sed -E 's/^[^ []+[[]+[^]]*[]][ ]*//; s/^mozc$//' /tmp/uim-fep-status-#{s/%//:pane_id} 2>/dev/null)#[default]"
 
 set -g status-right-length 50
-set -g status-right "#[fg=colour220]#($HOME/.local/bin/tmux-status-right)#[default]"
+set -g status-right "#(grep -qE '^[^ []+[[]Mz[^-a ]' /tmp/uim-fep-status-#{s/%//:pane_id} 2>/dev/null && printf '\\043[bg=colour231,fg=colour235,bold] あ \\043[default]\\n' || printf '\\043[bg=colour235,fg=colour220,bold] Ａ \\043[default]\\n') #[fg=colour220]#($HOME/.local/bin/tmux-status-right)#[default]"
 
 # Hide window list (no 0:bash)
 set -g window-status-format ""
