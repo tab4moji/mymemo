@@ -924,7 +924,11 @@ def build_tmux_cmd(session_name: str, x11: bool = False, clip_sock: str = "") ->
         f"tmux set-option -ga update-environment TERM_PROGRAM 2>/dev/null; "
         f"{x11_part}"
         f"tmux set-option -t {session_name} status off; "
-        f"tmux set-option -t {session_name} prefix None; "
+        # 表層の操作は Ctrl+\ 、内側の操作は C-z (.tmux.conf が表層では C-z を素通しする)
+        f"tmux set-option -t {session_name} prefix 'C-\\'; "
+        # root のキー割り当ては全セッションに効くので、表層だけ専用の空のキーテーブルを使い、
+        # サーバー側の .tmux.conf の内容によらず Ctrl+\ 以外のキーをすべて中へ流す
+        f"tmux set-option -t {session_name} key-table ssh_cli_surface; "
         f"tmux set-option -t {session_name} mouse off 2>/dev/null; "
         f"tmux set-option -s set-clipboard on 2>/dev/null; "
         f"tmux set-option -g set-clipboard on 2>/dev/null; "
@@ -1137,6 +1141,7 @@ def run_ssh(
     hostkey: str = "",
     clip_port: int = 0,
     identity_file: str = "",
+    local_forwards: list[str] | None = None,
 ) -> int:
     ret_code = -1
     proc = None
@@ -1176,7 +1181,8 @@ def run_ssh(
             # sshd/tssh とも既存ソケットを消さない(StreamLocalBindUnlink非対応)ため接続ごとに一意にする
             clip_sock = f"{CLIP_REMOTE_DIR}/clipbridge-{secrets.token_hex(8)}.sock"
             cmd += ["-R", f"{clip_sock}:127.0.0.1:{clip_port}"]
-        cmd.append(host)
+        for spec in local_forwards or []:
+            cmd += ["-L", spec]
 
         x11 = is_x11_requested(extra_args)
         if x11 and not os.environ.get("DISPLAY"):
@@ -1188,10 +1194,16 @@ def run_ssh(
         if use_tmux:
             if "-t" not in extra_args and "-tt" not in extra_args:
                 cmd.append("-t")
-            tmux_script = build_tmux_cmd(session_name, x11, clip_sock)
-            cmd += extra_args + [tmux_script]
-        else:
             cmd += extra_args
+            cmd.append(host)
+            tmux_script = build_tmux_cmd(session_name, x11, clip_sock)
+            cmd.append(tmux_script)
+        else:
+            x11_opts = [a for a in extra_args if a in X11_FLAGS]
+            rest_args = [a for a in extra_args if a not in X11_FLAGS]
+            cmd += x11_opts
+            cmd.append(host)
+            cmd += rest_args
 
         if verbose:
             print(f"[pinggy_ssh] 実行: {' '.join(cmd)}", file=sys.stderr)
@@ -1217,8 +1229,8 @@ def run_ssh(
 
 def parse_cli_args(
     raw_args: list[str],
-) -> tuple[str, str, bool, bool, str, list[str], bool, bool, bool]:
-    ret = ("", "", True, False, "", [], False, False, True)
+) -> tuple[str, str, bool, bool, str, list[str], bool, bool, bool, list[str]]:
+    ret = ("", "", True, False, "", [], False, False, True, [])
     try:
         srv_key_str = ""
         session_arg = ""
@@ -1228,6 +1240,7 @@ def parse_cli_args(
         allow_unpinned = False
         phone = False
         use_clip = True
+        local_forwards: list[str] = []
         extra_args = []
         x11_mode = "-X"  # 既定でX11転送(信頼しない転送)を有効にする
 
@@ -1276,6 +1289,20 @@ def parse_cli_args(
             elif arg == "--no-clip":
                 use_clip = False
                 i += 1
+            elif arg in ("-L", "--local-forward"):
+                if i + 1 >= len(raw_args) or not raw_args[i + 1] or raw_args[i + 1].startswith("-"):
+                    raise ValueError(f"{arg} の値が指定されていない")
+                local_forwards.append(raw_args[i + 1])
+                i += 2
+            elif arg.startswith("-L") and len(arg) > 2:
+                local_forwards.append(arg[2:])
+                i += 1
+            elif arg.startswith("--local-forward="):
+                spec = arg.split("=", 1)[1]
+                if not spec or spec.startswith("-"):
+                    raise ValueError("--local-forward の値が指定されていない")
+                local_forwards.append(spec)
+                i += 1
             elif arg == "--verbose" or arg in ("-v", "-vv", "-vvv"):
                 verbose = True
                 i += 1
@@ -1303,6 +1330,7 @@ def parse_cli_args(
             allow_unpinned,
             phone,
             use_clip,
+            local_forwards,
         )
     except Exception as e:
         raise RuntimeError(f"引数解析エラー: {e}")
@@ -1367,6 +1395,7 @@ def main() -> None:
             allow_unpinned,
             phone,
             use_clip,
+            local_forwards,
         ) = parse_cli_args(sys.argv[1:])
 
         clip_bridge = ClipBridge()
@@ -1401,6 +1430,11 @@ def main() -> None:
         print(f"[pinggy_ssh] トピック     : {topic}", file=sys.stderr)
         print(f"[pinggy_ssh] セッション名 : {session_name}", file=sys.stderr)
         print(f"[pinggy_ssh] ダウンロード先 : {download_path}", file=sys.stderr)
+        if local_forwards:
+            print(
+                f"[pinggy_ssh] ローカル転送 : {', '.join(local_forwards)}",
+                file=sys.stderr,
+            )
 
         tty_state = save_tty_state()
         attempt = 0
@@ -1604,6 +1638,7 @@ def main() -> None:
                 hostkey=current_hostkey,
                 clip_port=clip_bridge.port,
                 identity_file=identity_file,
+                local_forwards=local_forwards,
             )
             duration = time.time() - t_start
 
