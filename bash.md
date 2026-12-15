@@ -1215,6 +1215,9 @@ host の後ろに書いた引数は、空白で連結して 1 コマンドとし
 4. **コマンドは base64 + `eval` で送る** : 構文エラー、末尾 `&`、`#` コメント、改行を含んでいても、終了マーカーは必ず出る
 5. **接続完了は `LocalCommand` で検出する** : ssh が接続成功後にマーカーを出す。プロンプトの正規表現に依存しない。パスワード入力はそのまま端末に中継する
 6. **ウェルカムは通常ログインの出力を再現する** : リモートコマンドなしでログインするので、sshd と `.bash_profile` の出力が色付きで出る。最初のプロンプトが出るまで読み、プロンプトを捨てて stderr に流す
+7. **端末への問い合わせには代わりに答える** : `pwsh.exe` などはカーソル位置の問い合わせ (`ESC[6n`) を出し、返事が来るまで止まる。sshauto が `ESC[1;1R` と答え、問い合わせは出力から除く
+8. **Windows の .exe (ConPTY) の出力は描き直す** : WSL から端末で .exe を動かすと、出力は ConPTY が絶対座標 (`ESC[r;cH`) やカーソル移動で描いた画面差分になる。`ESC[?9001h` ～ `ESC[?9001l` の区間を小さな仮想画面で描き直し、普通の行 (色は残す) として流す。端末幅での自動折り返しは 1 行につなぎ直し、タイトル設定やフォーカス通知は捨てる
+9. **改行と文字コードを整える** : `\r\n` や Windows 由来の `\r\r\n` は `\n` にする。UTF-8 として読めない行は CP932 とみなして UTF-8 に変換する (`pwsh "ls" | cat` のようにパイプしたときの日本語)
 
 ```text:実行例 (プロンプトとコマンドは stderr、出力は stdout)
 pi@host:~$ cd /tmp
@@ -1229,6 +1232,7 @@ hi
 - `cmd &` では、`[1] 1234` のような job 通知が混ざる
 - コマンド内で `exit` すると、`exit` と `Connection to ... closed.` が出力に残る (終了コードは正しい)
 - リモートシェルは bash などの POSIX 系を想定している
+- ConPTY の出力は、カーソルが次の行に進んで行が確定してから出すので、少し遅れて表示されることがある。確定済みの行を ConPTY が後から書き換えても反映しない
 - ウェルカムの終了は「プロンプトを検出して 0.3 秒、検出できなければ 5 秒の無出力」で判定する
 - `-x` と `-k` は、ssh の同名オプションとは別物。sshauto 自身のオプションは host の前の先頭位置でしか解釈しない
 
@@ -1261,9 +1265,12 @@ essh との違い (UUID ワークアラウンドの置き換え):
 
 Update History:
   [001] essh を Python (stdlib の pty/select のみ) に移植。
+  [002] 端末への問い合わせ (ESC[6n 等) に代理で応答 (pwsh.exe が止まる対策)。
+        ConPTY (WSL の .exe) の出力を行に描き直す。CP932 の行は UTF-8 に変換。
 """
 import argparse
 import base64
+import codecs
 import fcntl
 import os
 import re
@@ -1274,6 +1281,7 @@ import sys
 import termios
 import time
 import tty
+import unicodedata
 import uuid
 
 # 値を取る ssh オプション (host の位置を決めるために必要)
@@ -1286,26 +1294,275 @@ class Timeout(Exception):
     pass
 
 
-class Emitter:
-    """pty の CRLF を LF に直して stdout へ書く。チャンク境界の \\r は持ち越す。"""
+class ConPty:
+    """Windows の ConPTY (WSL から .exe を端末で動かしたとき) の出力を行に直す。
 
-    def __init__(self):
+    ConPTY は画面の差分を絶対座標 (ESC[r;cH) や ESC[nX / ESC[nC で描くので、
+    そのまま流すと手元の端末やパイプでは崩れる。小さな仮想画面で描き直し、
+    確定した行 (カーソルより上の行) から順に普通のテキスト行として出す。
+    カーソル位置の問い合わせには 1;1 と答えているので、座標の原点は開始位置。
+    """
+
+    TOKEN = re.compile(
+        rb"\x1b\[([0-?]*)[ -/]*([@-~])"          # CSI
+        rb"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"   # OSC (タイトル等): 捨てる
+        rb"|\x1b[^\[\]]"                         # その他の ESC x: 捨てる
+        rb"|([\x00-\x1a\x1c-\x1f\x7f])"          # 制御文字
+        rb"|([^\x00-\x1f\x7f]+)"                 # 文字列
+    )
+
+    def __init__(self, out, rows, cols):
+        self.out = out
+        self.rows = max(rows, 1)
+        self.cols = max(cols, 2)
+        self.cont = set()  # 自動折り返しで続いている行 (出力では前の行とつなげる)
+        self.buf = b""
+        self.dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self.row = self.top = self.next_out = 0  # 絶対行番号 (開始行 = 0)
+        self.col = 0
+        self.sgr = b""
+        self.pending = {}  # まだ出していない行: row -> [(文字, sgr), ...]
+
+    def _cells(self):
+        if self.row < self.next_out:  # 出力済みの行への書き換えは捨てる
+            return []
+        return self.pending.setdefault(self.row, [])
+
+    def _put(self, s):
+        cells = self._cells()
+        for ch in s:
+            w = 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+            if unicodedata.combining(ch) and cells and self.col > 0:
+                c, a = cells[self.col - 1]
+                cells[self.col - 1] = (c + ch, a)
+                continue
+            if self.col + w > self.cols:  # 自動折り返し (ConPTY は改行を送らない)
+                # 全角が入らない最終桁を ConPTY は空白で埋めてくる: 埋め草として捨てる
+                if (w == 2 and self.col == self.cols and len(cells) >= 2
+                        and cells[-1][0] == " " and cells[-2][0] == ""):
+                    cells[-1] = ("", b"")
+                self._goto(self.row + 1, 0)
+                self.cont.add(self.row)
+                cells = self._cells()
+            while len(cells) < self.col + w:
+                cells.append((" ", b""))
+            cells[self.col] = (ch, self.sgr)
+            if w == 2:
+                cells[self.col + 1] = ("", self.sgr)
+            self.col += w
+
+    def _goto(self, row, col=None):
+        self.row = max(row, self.top)
+        if self.row >= self.top + self.rows:  # 画面下端を越えたらスクロール
+            self.top = self.row - self.rows + 1
+        if col is not None:
+            self.col = max(col, 0)
+
+    def _csi(self, params, final):
+        p = params.decode()
+        if p.startswith("?"):  # カーソル表示・マウス等のモード: 捨てる
+            return
+        nums = [int(x) if x.isdigit() else 0 for x in p.split(";")] if p else []
+        n = (nums[0] if nums else 0) or 1
+        if final == b"m":
+            if not nums or nums == [0]:
+                self.sgr = b""
+            else:
+                self.sgr += b"\x1b[" + params + b"m"
+        elif final in b"Hf":
+            r = (nums[0] if nums else 0) or 1
+            c = (nums[1] if len(nums) > 1 else 0) or 1
+            self._goto(self.top + r - 1, c - 1)
+        elif final == b"A":
+            self._goto(self.row - n)
+        elif final in b"Be":
+            self._goto(self.row + n)
+        elif final in b"Ca":
+            self.col += n
+        elif final == b"D":
+            self.col = max(self.col - n, 0)
+        elif final in b"G`":
+            self.col = n - 1
+        elif final == b"d":
+            self._goto(self.top + n - 1)
+        elif final == b"X":  # 文字消去 (カーソルは動かない)
+            cells = self._cells()
+            for i in range(self.col, min(self.col + n, len(cells))):
+                cells[i] = (" ", b"")
+        elif final == b"K":
+            cells = self._cells()
+            mode = nums[0] if nums else 0
+            if mode == 0:
+                del cells[self.col:]
+            elif mode == 1:
+                for i in range(min(self.col + 1, len(cells))):
+                    cells[i] = (" ", b"")
+            else:
+                cells.clear()
+        elif final == b"J" and nums and nums[0] in (2, 3):
+            for r in list(self.pending):
+                if r >= self.top:
+                    self.pending[r] = []
+
+    def feed(self, data):
+        self.buf += data
+        pos = 0
+        while pos < len(self.buf):
+            m = self.TOKEN.match(self.buf, pos)
+            if not m:
+                break  # エスケープの途中で切れている: 次のチャンクを待つ
+            pos = m.end()
+            if m.group(4) is not None:
+                self._put(self.dec.decode(m.group(4)))
+            elif m.group(3) is not None:
+                c = m.group(3)
+                if c == b"\n":
+                    self._goto(self.row + 1)
+                elif c == b"\r":
+                    self.col = 0
+                elif c == b"\b":
+                    self.col = max(self.col - 1, 0)
+                elif c == b"\t":
+                    self._put(" " * (8 - self.col % 8))
+            elif m.group(2) is not None:
+                self._csi(m.group(1), m.group(2))
+        if len(self.buf) - pos > 4096:  # 壊れたエスケープで詰まらない
+            pos = len(self.buf)
+        self.buf = self.buf[pos:]
+        self._commit(self.row)
+
+    def _commit(self, upto):
+        """upto より上の行を出力する。"""
+        out = []
+        while self.next_out < upto:
+            r = self.next_out
+            joined = r + 1 in self.cont
+            out.append(self._render(self.pending.pop(r, []), trim=not joined))
+            if not joined:
+                out.append(b"\n")
+            self.next_out += 1
+        for r in [r for r in self.pending if r < self.next_out]:
+            del self.pending[r]
+        self.cont = {r for r in self.cont if r > self.next_out}
+        if out:
+            self.out.write(b"".join(out))
+            self.out.flush()
+
+    @staticmethod
+    def _render(cells, trim=True):
+        while trim and cells and cells[-1] == (" ", b""):
+            cells = cells[:-1]
+        res, cur = [], b""
+        for ch, a in cells:
+            if a != cur:
+                res.append((b"\x1b[m" if cur else b"") + a)
+                cur = a
+            res.append(ch.encode())
+        if cur:
+            res.append(b"\x1b[m")
+        return b"".join(res)
+
+    def finish(self):
+        last = max([r for r, c in self.pending.items() if c] + [self.row - 1])
+        self.cont.discard(last + 1)
+        self._commit(last + 1)
+
+
+class Emitter:
+    """コマンドの出力を stdout へ書く。
+
+    * pty の改行 (\\r\\n、Windows 由来の \\r\\r\\n) を \\n に直す。チャンク境界の \\r は持ち越す。
+    * UTF-8 として読めない行は CP932 (Windows の日本語) とみなして UTF-8 に直す。
+    * ConPTY の区間 (ESC[?9001h ～ ESC[?9001l) は ConPty で描き直す。
+    """
+    CONPTY_ON = b"\x1b[?9001h"
+    CONPTY_OFF = b"\x1b[?9001l"
+    NEWLINE = re.compile(rb"\r+\n")
+    FOCUS = re.compile(rb"\x1b\[\?1004[hl]")  # ConPTY の後始末。手元の端末に流さない
+
+    def __init__(self, rows=24, cols=250):
         self.pend = b""
+        self.tpend = b""  # 未完の行 (CP932 判定待ち・末尾の \r)
+        self.rows, self.cols = rows, cols
+        self.vt = None
         self.out = sys.stdout.buffer
+
+    @staticmethod
+    def _hold(data, tag):
+        """data 末尾の tag の先頭部分と一致する長さ。"""
+        for k in range(min(len(tag) - 1, len(data)), 0, -1):
+            if data.endswith(tag[:k]):
+                return k
+        return 0
 
     def write(self, data: bytes):
         data = self.pend + data
         self.pend = b""
-        if data.endswith(b"\r"):
-            self.pend, data = b"\r", data[:-1]
-        if data:
-            self.out.write(data.replace(b"\r\n", b"\n"))
+        while data:
+            if self.vt is None:
+                i = data.find(self.CONPTY_ON)
+                if i < 0:
+                    k = self._hold(data, self.CONPTY_ON)
+                    self._text(data[:len(data) - k])
+                    self.pend += data[len(data) - k:]
+                    break
+                self._text(data[:i], final=True)
+                self.vt = ConPty(self.out, self.rows, self.cols)
+                data = data[i + len(self.CONPTY_ON):]
+            else:
+                i = data.find(self.CONPTY_OFF)
+                if i < 0:
+                    k = self._hold(data, self.CONPTY_OFF)
+                    self.vt.feed(data[:len(data) - k])
+                    self.pend = data[len(data) - k:]
+                    break
+                self.vt.feed(data[:i])
+                self.vt.finish()
+                self.vt = None
+                data = data[i + len(self.CONPTY_OFF):]
+
+    def _text(self, data, final=False):
+        data, self.tpend = self.tpend + data, b""
+        j = data.rfind(b"\n") + 1
+        lines, rest = data[:j], data[j:]
+        if not final:
+            if rest and not self._utf8(rest, partial=True):
+                rest, self.tpend = b"", rest  # CP932 かも: 行末まで待つ
+            elif rest.endswith(b"\r"):
+                n = len(rest) - len(rest.rstrip(b"\r"))
+                rest, self.tpend = rest[:-n], rest[-n:]
+        out = self.FOCUS.sub(b"", self.NEWLINE.sub(b"\n", lines + rest))
+        if out:
+            self.out.write(b"".join(self._fix(l) for l in out.splitlines(keepends=True)))
             self.out.flush()
+
+    @staticmethod
+    def _utf8(b, partial=False):
+        try:
+            codecs.getincrementaldecoder("utf-8")().decode(b, final=not partial)
+            return True
+        except UnicodeDecodeError:
+            return False
+
+    def _fix(self, line):
+        if line.isascii() or self._utf8(line):
+            return line
+        try:
+            return line.decode("cp932").encode()
+        except UnicodeDecodeError:
+            return line
 
     def flush(self):
         if self.pend:
-            self.out.write(self.pend)
+            if self.vt is None:
+                self._text(self.pend, final=True)
+            else:
+                self.vt.feed(self.pend)
             self.pend = b""
+        if self.vt is not None:
+            self.vt.finish()
+            self.vt = None
+        self._text(b"", final=True)
         self.out.flush()
 
 
@@ -1316,7 +1573,7 @@ class Session:
         self.debug = debug
         self.buf = b""
         self.uid = uuid.uuid4().hex
-        self.emit = Emitter()
+        self.emit = Emitter()  # 行数は _spawn で設定
         self.status = None
         self.plain = plain
         self.show_welcome = welcome and not plain
@@ -1342,7 +1599,7 @@ class Session:
             elif os.environ.get("TERM", "dumb") == "dumb":
                 os.environ["TERM"] = "xterm-256color"
             os.execvp(argv[0], argv)
-        self._set_winsize(fd)
+        self.emit.rows, self.emit.cols = self._set_winsize(fd)
         return pid, fd
 
     @staticmethod
@@ -1352,6 +1609,7 @@ class Session:
         except OSError:
             rows, cols = 24, 250
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("hhhh", rows or 24, cols or 250, 0, 0))
+        return rows or 24, cols or 250
 
     def _read(self, timeout):
         """データを返す。timeout なら None。EOF は EOFError。"""
@@ -1366,7 +1624,17 @@ class Session:
             raise EOFError
         if self.debug:
             sys.stderr.write(f"[sshauto] recv {data!r}\n")
-        return data
+        return self._answer_queries(data)
+
+    # 端末への問い合わせ。pwsh などは返答が来るまで止まるので代わりに答える。
+    #   ESC[6n (カーソル位置) -> ESC[1;1R、ESC[5n (状態) -> ESC[0n
+    QUERY = re.compile(rb"\x1b\[[56]n")
+
+    def _answer_queries(self, data: bytes) -> bytes:
+        def reply(m):
+            self._send("\x1b[1;1R" if m.group() == b"\x1b[6n" else "\x1b[0n")
+            return b""
+        return self.QUERY.sub(reply, data)
 
     def _send(self, text: str):
         os.write(self.fd, text.encode())
