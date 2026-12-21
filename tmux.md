@@ -6,7 +6,9 @@
 
 ```config
 # 目的と機能: tmux Nerd Font対応およびモダンUI化設定 (Pill/カプセル型・即時決定誤爆防止策)
-# 履歴: 23 2026-12-14 全メニューに -O を付け、マウスを動かしただけでメニューが閉じないようにした
+# 履歴: 25 2026-12-15 ssh_cli.py の表層セッション(prefix は C-\)が C-z を横取りし、内側の tmux に届かない不具合を修正
+#       24 2026-12-15 Prefix を押した直後に赤、以後0.5秒間隔で点滅するよう変更(tmux-prefix-blink.bash)
+#       23 2026-12-14 全メニューに -O を付け、マウスを動かしただけでメニューが閉じないようにした
 #       22 2026-12-14 メニューをマウスボタンを離したとき(MouseUp)に開くよう変更。押したままドラッグせずクリックで選べる
 #       21 2026-12-14 ステータス右の日付をクリックすると祝日入りカレンダー(tmux-calendar.py)を tmux メニューで表示
 #       20 2026-12-03 Ctrl-Z 連打時の suspend-client を抑止し Prefix 待機状態を維持するよう変更
@@ -18,10 +20,36 @@
 #       14 2026-02-22 range機能と MouseDown1Status を用いて session領域のみ左クリックを有効化
 ################################
 
-set -g prefix C-z
+# Prefix は C-z。押した瞬間に点滅を開始するため、prefix オプションではなく root のキー割り当てで実現する
+# (prefix オプションのキーにはコマンドを付けられない)
+# root の割り当ては全セッションに効くので、prefix を個別に設定したセッションでは C-z を横取りせず中へ流す。
+# ssh_cli.py は表層セッションの prefix を C-\ (旧版は None)にして、内側の tmux に C-z を渡している。
+# 通常のセッションと区別するため、全体の既定値は、実際には押されないキー User999 にしておく
+set -g prefix User999
+set -g @prefix_gen 0
+set -g @prefix_blink 0
+bind-key -n C-z if -F '#{!=:#{prefix},User999}' { send-keys C-z } {
+  set -g @prefix_blink 0
+  set -gF @prefix_gen '#{e|+:#{@prefix_gen},1}'
+  switch-client -T prefix
+  refresh-client -S
+  run-shell -b 'bash ~/myworks/rcs/tmux-prefix-blink.bash "#{client_name}" "#{@prefix_gen}"'
+}
 
-# Ctrl-Z 連打時の suspend-client を抑止し、Prefix 待機状態を維持する
-bind-key C-z switch-client -T prefix
+# Ctrl-Z 連打時の suspend-client を抑止し、Prefix 待機状態を維持する (点滅は赤からやり直し)
+bind-key C-z {
+  set -g @prefix_blink 0
+  set -gF @prefix_gen '#{e|+:#{@prefix_gen},1}'
+  switch-client -T prefix
+  refresh-client -S
+  run-shell -b 'bash ~/myworks/rcs/tmux-prefix-blink.bash "#{client_name}" "#{@prefix_gen}"'
+}
+
+# prefix オプションは使っていないので、C-z をペインへ送る Prefix C-b は明示的に割り当てる
+bind-key C-b send-keys C-z
+
+# ssh_cli.py の表層セッションで C-\ を2回押すと、C-\ を中へ送る
+bind-key 'C-\' send-prefix
 
 # Meta+! によるウィンドウ立ち上げや誤爆の無効化
 unbind-key -n M-!
@@ -102,7 +130,8 @@ set -g visual-bell off
 
 # 左側 (Session & Host & Prefix Indicator)
 set -g status-interval 1
-set -g @tmux_menu_cmd "#( [ $(( $(date +%%S) %% 2 )) -eq 0 ] && echo '#{@tmux_menu_cmd_a}' || echo '#{@tmux_menu_cmd_b}' )"
+# Prefix 待機中の色。@prefix_blink は tmux-prefix-blink.bash が 0.5 秒ごとに切り替える (0=赤, 1=緑)
+set -g @tmux_menu_cmd "#{?@prefix_blink,#{@tmux_menu_cmd_b},#{@tmux_menu_cmd_a}}"
 set-option -g status-left-length 80 # 最大表示文字数の上限
 set -g @status-left-part-menu "#[fg=#{@tmux_menu}]#[bg=default]#[fg=#{@status_fg},bg=#{@tmux_menu}] 󰍜 #S#[fg=#{@tmux_menu}]#[bg=#{@unselectable_bg}]"
 set -g @status-left-part-menu-active "#[fg=#{E:@tmux_menu_cmd}]#[bg=default]#[fg=#{@status_fg}]#[bg=#{E:@tmux_menu_cmd}]#[bold]  #S#[fg=#{@status_bg}]#[bg=#{E:@tmux_menu_cmd}]#[bold]#[fg=#{@status_fg}]#[bold] CMD #[fg=#{E:@tmux_menu_cmd}]#[bg=#{@unselectable_bg}]#[nobold]"
@@ -269,7 +298,8 @@ tmux paste-buffer -p -d -b "$buf" ${pane_id:+-t "$pane_id"}
 #       - メニューのキー h: 前月  l: 翌月  k: 前年  j: 翌年  t: 今月  q/Esc: 閉じる
 # 使い方: tmux-calendar.py --menu <client_name> [YYYY MM]   (.tmux.conf の run-shell から呼ぶ)
 #         tmux-calendar.py [YYYY MM]                        (端末に表示。確認用)
-# 履歴: 6 2026-12-14 必ず6週表示(足りない週は空行)
+# 履歴: 7 2026-12-15 5週で終わる1月の空行に「1」が並ぶ不具合を修正
+#       6 2026-12-14 必ず6週表示(足りない週は空行)
 #       5 2026-12-14 必ず5週表示(6週目は1週目の空きに回す)。-O でマウス移動で閉じないように
 #       4 2026-12-14 メニューの並びを 祝日説明→カレンダー の順に変更
 #       3 2026-12-14 メニューの右端を日付カプセルの右端にそろえる
@@ -359,11 +389,11 @@ def render(y, m, today, c):
     rows = calendar.Calendar(firstweekday=6).monthdatescalendar(y, m)  # 日曜始まり
     # 月によって高さが変わらないよう、足りない週は空行で埋めて必ず6週で表示する
     while len(rows) < 6:
-        rows.append([dt.date(1, 1, 1)] * 7)
+        rows.append([None] * 7)
     for week in rows:
         line = ""
         for i, day in enumerate(week):
-            if day.month != m:
+            if day is None or day.month != m:
                 line += "   "
                 continue
             color = c["red"] if (i == 0 or day in hol) else c["blue"] if i == 6 else ""
@@ -425,6 +455,26 @@ def main():
 
 if __name__ == "__main__":
     main()
+```
+
+```bash:tmux-prefix-blink.bash
+#!/bin/bash
+# 目的: tmux の Prefix 待機中、ステータス左端の色を 0.5 秒間隔で切り替える
+#       (status-interval は最短1秒なので、refresh-client -S で自前で再描画する)
+# 使い方: tmux-prefix-blink.bash <client_name> <世代番号>   (.tmux.conf の run-shell -b から呼ぶ)
+#       Prefix 待機が終わるか、Prefix が押し直されて世代番号が変わったら終了する
+# 履歴: 1 2026-12-15 初版
+
+client="$1"
+gen="$2"
+phase=0
+
+while sleep 0.5; do
+  tmux list-clients -F '#{client_name} #{client_prefix} #{@prefix_gen}' 2>/dev/null \
+    | grep -qxF "$client 1 $gen" || exit 0
+  phase=$(( 1 - phase ))
+  tmux set -g @prefix_blink "$phase" \; refresh-client -S -t "$client" 2>/dev/null || exit 0
+done
 ```
 
 ##### Windows Terminal 側の設定
