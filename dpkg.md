@@ -60,6 +60,10 @@ _ # 関数呼び出し
 sudo apt -o APT::Get::Always-Include-Phased-Updates=true dist-upgrade -y
 ```
 
+```bash:一括メンテナンス
+{ sudo dpkg-divert --divert /etc/apt/apt.conf.d/20apt-esm-hook.conf.disabled --rename /etc/apt/apt.conf.d/20apt-esm-hook.conf >/dev/null; sudo pro config set apt_news=false; } ; relax sudo apt update && relax sudo apt full-upgrade -y && relax sudo apt autoremove --purge -y && relax sudo apt autoclean
+```
+
 ```bash
 _() { \
     DEBIAN_FRONTEND=noninteractive; \
