@@ -15,6 +15,71 @@
       再送のたびに暗号化し直し)、再接続時の継続的リサイズ補正、
       通知されたsshdホスト鍵のピン留め(中間者攻撃対策)、
       切断後の端末リセットと画面クリア。
+
+更新履歴:
+001 2026-05-26 初版 (recv_msg.py 外部連携版)
+002 2026-05-26 recv_msg.py 組み込みによる単一ファイル化
+003 2026-05-26 再接続時に鍵を再生成しないように修正
+004 2026-08-31 公開鍵の UTF-8 QRコード表示機能を追加
+005 2026-08-31 X25519 移行および単一スクリプト化 (PEP 723 対応)
+006 2026-10-05 trzsz/tssh ダウンロード保存先パス自動指定機能を追加
+007 2026-10-10 サーバーEd25519公開鍵引数の必須化と署名検証機能の追加
+008 2026-10-19 古いキャッシュURL破棄と最新Pinggy URL自動追従の実装
+009 2026-10-20 tmuxセッション個別排他名(pg_<topic>)への動的アタッチ対応
+010 2026-10-25 再接続時のtmuxリサイズ初期化(window-size latest, aggressive-resize, attach -d)
+011 2026-10-26 デッドロック解消(現行URL優先再試行+Keepalive追加)
+012 2026-10-26 ntfy poll=1 パラメータ追加による無限ストリームブロック解消
+013 2026-10-29 yazi/Sixelプレビュー用tmuxパススルー自動有効化(allow-passthrough on)
+014 2026-11-04 サーバーへの自動接続依頼(nonce付き)、指紋表示、SIGWINCH遅延送信
+015 2026-11-04 resize-window -A がwindow-sizeをmanual固定する問題を修正
+                (ループ廃止、attach前にwindow単位のwindow-size上書きを解除)
+016 2026-11-04 通知のホスト鍵を一時known_hostsに書き出して厳格検証(StrictHostKeyChecking=yes)、
+                --allow-unpinned 追加、nonce無し通知をフォールバック候補として受理
+017 2026-11-04 接続依頼にEd25519識別鍵の署名を付与(サーバー鍵・X25519鍵・nonceに束縛)、
+                指紋を識別鍵基準に変更
+018 2026-11-04 接続依頼本文をサーバーX25519鍵宛てに暗号化。--server-pubkey を
+                Ed25519+X25519の64B連結形式に変更(旧形式は非互換)
+019 2026-11-04 接続依頼を再送のたびに組み直し(使い捨て鍵とIVを毎回更新)し、
+                同一暗号文が並ぶことを防止
+020 2026-11-05 切断後(通信5秒以上持続時)に端末モード(代替画面・マウス等)を解除して
+                画面を消してから再接続処理に入る。termios保存/復元を追加。
+                リサイズ補正を固定3回から30秒間の毎秒送信へ変更し、
+                tsshのラッパー経由でも届くようフォアグラウンドのプロセス
+                グループへSIGWINCHを送る
+021 2026-11-09 X11フォワーディング対応(既定で有効。-X相当。--x11-trusted で -Y、
+                --no-x11 で無効化、-X/-Yの直接指定も可)。
+                SSH圧縮(Compression=yes)を既定で有効化(X11描画の転送量削減)
+                tmux再アタッチ時にDISPLAY/XAUTHORITYを更新対象に追加
+022 2026-11-12 接続不能時(code=16)および現行URL再試行失敗時に古いURLを破棄して
+                新規接続依頼へ移行するよう修正。~/.ssh/config自動作成による警告抑止。
+023 2026-11-12 サーバー公開鍵のHex(128文字英数字)自動判別入力に対応。記号なしでコピー可能に。
+033 2026-11-23 クリップボードブリッジ追加。接続中だけ手元のクリップボードを返すHTTPサーバーを
+                127.0.0.1で起動し、ssh -R でリモートの接続ごとに一意なUnixソケットへ転送する。
+                ソケットの場所はtmuxの @clip_sock に設定(.tmux.confの「Paste from Windows」が利用)。
+                --no-clip で無効化。terminal-features/overridesを添字指定にし再接続時の重複を解消
+038 2026-12-21 tsshの使用を廃止しOpenSSHのsshに固定。tsshはセル寸法を8x8px固定で送るため、
+                リモートのyazi等のSixel画像が小さくなっていた。trzsz転送は使えなくなる
+                (--download-path は互換のため受け取るが無視)。接続不能の判定は LocalCommand の印で行う
+037 2026-12-15 表層tmuxに専用の空キーテーブルを設定。サーバー側のrootキー割り当て(C-z等)が
+                表層で効いて内側tmuxに届かない問題を、.tmux.confの版によらず解消
+036 2026-12-15 表層tmuxのprefixをNoneからCtrl+\\に変更(内側tmuxのC-zと使い分ける)
+035 2026-12-12 ローカルポートフォワーディング(-L / --local-forward、既定なし・複数指定可)に正式対応。
+                SSHオプションをhostより前に配置するよう修正(OpenSSHフォールバック時の互換性確保)
+034 2026-12-01 クライアント鍵をEd25519にし、使い捨てSSHログイン鍵として -i で渡す(QRの鍵=SSH公開鍵)。
+                接続情報の復号用X25519秘密鍵はシードから導出する。サーバーが承認時に authorized_keys へ追記する
+032 2026-11-21 サーバー通知のポート開設時刻・TTLを利用し期限内の無駄な再発行を防止。記憶したデフォルトゲートウェイへのping疎通確認(約3秒)と回復待機(10秒)を追加し、未回復時はエラー停止
+031 2026-11-19 表層tmuxのマウス無効化(mouse off)による内側tmuxへのマウス入力透過、
+                およびOSC 52クリップボード転送の有効化(set-clipboard, terminal-features)
+030 2026-11-17 承認済みセッションの自動再接続(サーバー再送の受信+再開依頼)。失敗時のみスマホ承認(QR)へ
+029 2026-11-17 v5の承認待ちで古い通知を読まない(QR発行時刻以降のみ取得)・復号不能な通知は無視
+028 2026-11-16 --server-pubkey 省略可(v5)。QRにクライアント鍵・nonce・期限・使い捨て秘密値のみ載せ、
+                スマホが登録済みサーバーへ承認を送る。接続情報は秘密値で保護されて返る
+027 2026-11-15 429受信時は30秒待機して再試行
+026 2026-11-15 終了時にサーバーへ切断通知(DH共有鍵で暗号化、鍵保持者のみ作成可)
+025 2026-11-15 sshの正常終了(終了コード0)では再接続せずに終了する
+024 2026-11-14 --phone 追加(tsshが無い環境ではsshへフォールバック)。サーバーへ直接依頼せず、スマホ(生体認証署名)が読み取る
+                承認用QR(サーバー受けトピック・サーバーX25519鍵・クライアント鍵・nonce・
+                有効期限90秒)を表示する。期限切れごとにnonceとQRを更新する
 """
 
 import atexit
@@ -25,6 +90,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -72,6 +138,8 @@ PHONE_QR_REFRESH_MARGIN = 5
 RESIZE_KICK_INTERVAL = 1.0
 RESIZE_KICK_SECONDS = 30.0
 QUICK_FAIL_SECONDS = 5.0
+CONNECT_TIMEOUT_SECONDS = 15
+CONNECT_FAIL_CODE = 16  # 接続・認証が成立しないまま ssh が失敗したことを表す(ssh 自体は切断時と同じ 255 を返す)
 PINGGY_TTL_SECONDS = 3600
 CLIP_READ_TIMEOUT = 10  # 手元クリップボード読み取りコマンドのタイムアウト秒
 CLIP_REMOTE_DIR = "/tmp"  # リモート側Unixソケットの置き場(sshdのStreamLocalBindMaskで本人のみ可)
@@ -950,7 +1018,7 @@ def send_winch(proc: subprocess.Popen) -> None:
         if proc.poll() is None:
             if hasattr(os, "killpg"):
                 # 端末のリサイズ時にカーネルが行うのと同じく、フォア
-                # グラウンドのプロセスグループ全体へ送る。tsshが
+                # グラウンドのプロセスグループ全体へ送る。sshが
                 # ラッパー経由で起動されても本体に届く
                 os.killpg(os.getpgrp(), signal.SIGWINCH)
             else:
@@ -1072,6 +1140,13 @@ def write_identity_file(ssh_priv: ed25519.Ed25519PrivateKey) -> str:
     return ret_path
 
 
+def file_has_data(path: str) -> bool:
+    try:
+        return os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
 def remove_file(path: str) -> None:
     ret = None
     try:
@@ -1135,7 +1210,6 @@ def run_ssh(
     port: int,
     session_name: str,
     extra_args: list[str],
-    download_path: str,
     use_tmux: bool = True,
     verbose: bool = False,
     hostkey: str = "",
@@ -1147,19 +1221,19 @@ def run_ssh(
     proc = None
     kicks = (None, None)
     kh_path = ""
+    mark_path = ""
     try:
         ensure_ssh_config()
-        ssh_bin = shutil.which("tssh")
-        is_tssh = bool(ssh_bin)
+        # tssh は端末のピクセル寸法を 桁数x8・行数x8 と偽って送り、Sixel画像が縮むため使わない
+        ssh_bin = shutil.which("ssh")
         if not ssh_bin:
-            ssh_bin = shutil.which("ssh")
-            if not ssh_bin:
-                raise RuntimeError("tssh も ssh も見つかりません")
-            print(
-                "[pinggy_ssh] tssh が無いため ssh で接続する (trzsz転送は使えない)",
-                file=sys.stderr,
-            )
+            raise RuntimeError("ssh が見つかりません")
 
+        # 認証成立時に ssh が LocalCommand で書き込む印。接続不能と使用中の切断を見分ける
+        fd, mark_path = tempfile.mkstemp(prefix="pg_up_")
+        os.close(fd)
+        # ログインシェル(Windowsはcmd.exe)が解釈する。>> は noclobber でも既存ファイルに書ける
+        mark_arg = f'"{mark_path}"' if os.name == "nt" else shlex.quote(mark_path)
         hk_opts, kh_path = build_hostkey_options(host, port, hostkey)
         cmd = [ssh_bin] + hk_opts + [
             "-o",
@@ -1168,17 +1242,21 @@ def run_ssh(
             "ServerAliveCountMax=3",
             "-o",
             "Compression=yes",
+            "-o",
+            f"ConnectTimeout={CONNECT_TIMEOUT_SECONDS}",
+            "-o",
+            "PermitLocalCommand=yes",
+            "-o",
+            "LocalCommand=echo up>> " + mark_arg.replace("%", "%%"),
             "-p",
             str(port),
         ]
         if identity_file:
             # 使い捨て鍵を先に試す。既存の鍵・パスワードも(IdentitiesOnlyの範囲で)従来どおり使える
             cmd += ["-i", identity_file, "-o", "IdentitiesOnly=yes"]
-        if download_path and is_tssh:
-            cmd += ["--download-path", download_path]
         clip_sock = ""
         if clip_port and use_tmux:
-            # sshd/tssh とも既存ソケットを消さない(StreamLocalBindUnlink非対応)ため接続ごとに一意にする
+            # sshd は既定で既存ソケットを消さない(StreamLocalBindUnlink=no)ため接続ごとに一意にする
             clip_sock = f"{CLIP_REMOTE_DIR}/clipbridge-{secrets.token_hex(8)}.sock"
             cmd += ["-R", f"{clip_sock}:127.0.0.1:{clip_port}"]
         for spec in local_forwards or []:
@@ -1208,10 +1286,18 @@ def run_ssh(
         if verbose:
             print(f"[pinggy_ssh] 実行: {' '.join(cmd)}", file=sys.stderr)
 
+        t_start = time.monotonic()
         proc = subprocess.Popen(cmd)
         if use_tmux:
             kicks = start_resize_kicks(proc)
         ret_code = proc.wait()
+        # 印が書けない環境でも、接続待ちの上限を十分超えて続いた接続は成立していたとみなす
+        if (
+            ret_code == 255
+            and not file_has_data(mark_path)
+            and time.monotonic() - t_start < CONNECT_TIMEOUT_SECONDS * 2
+        ):
+            ret_code = CONNECT_FAIL_CODE
     except KeyboardInterrupt:
         try:
             if proc is not None:
@@ -1224,17 +1310,17 @@ def run_ssh(
     finally:
         stop_resize_kicks(kicks)
         remove_file(kh_path)
+        remove_file(mark_path)
     return ret_code
 
 
 def parse_cli_args(
     raw_args: list[str],
-) -> tuple[str, str, bool, bool, str, list[str], bool, bool, bool, list[str]]:
-    ret = ("", "", True, False, "", [], False, False, True, [])
+) -> tuple[str, str, bool, bool, list[str], bool, bool, bool, list[str]]:
+    ret = ("", "", True, False, [], False, False, True, [])
     try:
         srv_key_str = ""
         session_arg = ""
-        download_path = ""
         use_tmux = True
         verbose = False
         allow_unpinned = False
@@ -1266,7 +1352,10 @@ def parse_cli_args(
             elif arg == "--download-path":
                 if i + 1 >= len(raw_args):
                     raise ValueError("--download-path の値が指定されていない")
-                download_path = os.path.abspath(os.path.expanduser(raw_args[i + 1]))
+                print(
+                    "[pinggy_ssh] 警告: --download-path は廃止した(tssh を使わないため無視する)",
+                    file=sys.stderr,
+                )
                 i += 2
             elif arg == "--no-tmux":
                 use_tmux = False
@@ -1314,18 +1403,11 @@ def parse_cli_args(
         if x11_mode and not is_x11_requested(extra_args):
             extra_args.append(x11_mode)
 
-        if not download_path:
-            fallback_dir = os.path.expanduser("~/Downloads")
-            download_path = (
-                fallback_dir if os.path.isdir(fallback_dir) else os.path.abspath(".")
-            )
-
         ret = (
             srv_key_str,
             session_arg,
             use_tmux,
             verbose,
-            download_path,
             extra_args,
             allow_unpinned,
             phone,
@@ -1390,7 +1472,6 @@ def main() -> None:
             session_arg,
             use_tmux,
             verbose,
-            download_path,
             extra_args,
             allow_unpinned,
             phone,
@@ -1429,7 +1510,6 @@ def main() -> None:
         print(f"[pinggy_ssh] 指紋(サーバーのy/Nで照合): {fingerprint(id_b64)}", file=sys.stderr)
         print(f"[pinggy_ssh] トピック     : {topic}", file=sys.stderr)
         print(f"[pinggy_ssh] セッション名 : {session_name}", file=sys.stderr)
-        print(f"[pinggy_ssh] ダウンロード先 : {download_path}", file=sys.stderr)
         if local_forwards:
             print(
                 f"[pinggy_ssh] ローカル転送 : {', '.join(local_forwards)}",
@@ -1632,7 +1712,6 @@ def main() -> None:
                 current_port,
                 session_name,
                 extra_args,
-                download_path=download_path,
                 use_tmux=use_tmux,
                 verbose=verbose,
                 hostkey=current_hostkey,
@@ -1643,8 +1722,8 @@ def main() -> None:
             duration = time.time() - t_start
 
             restore_tty_state(tty_state)
-            if duration >= QUICK_FAIL_SECONDS and exit_code != 16:
-                # 実際に画面を使っていた接続のみ。即失敗時はtsshの
+            if duration >= QUICK_FAIL_SECONDS and exit_code != CONNECT_FAIL_CODE:
+                # 実際に画面を使っていた接続のみ。即失敗時はsshの
                 # エラー表示を残すため消さない
                 reset_local_terminal()
 
@@ -1662,7 +1741,7 @@ def main() -> None:
                 print("[pinggy_ssh] 正常終了。再接続しない。", file=sys.stderr)
                 break
 
-            was_established = duration >= QUICK_FAIL_SECONDS and exit_code != 16
+            was_established = duration >= QUICK_FAIL_SECONDS and exit_code != CONNECT_FAIL_CODE
             if was_established:
                 current_retry_count = 0
 
@@ -1730,6 +1809,530 @@ def main() -> None:
         sys.exit(1)
     send_final_bye(bye)
     return ret
+
+
+if __name__ == "__main__":
+    main()
+```
+
+## tmux
+
+ssh_cli.py の接続先で使う tmux の設定一式。`~/.tmux.conf` から `~/myworks/rcs/` の補助スクリプトを呼ぶ。
+
+```config:.tmux.conf
+# 目的と機能: tmux Nerd Font対応およびモダンUI化設定 (Pill/カプセル型・即時決定誤爆防止策)
+# 履歴: 26 2026-12-21 端末のセル寸法(px)がペインに伝わらず Sixel 画像が縮む問題を修正(tmux-cellsync.bash)
+#       25 2026-12-15 ssh_cli.py の表層セッション(prefix は C-\)が C-z を横取りし、内側の tmux に届かない不具合を修正
+#       24 2026-12-15 Prefix を押した直後に赤、以後0.5秒間隔で点滅するよう変更(tmux-prefix-blink.bash)
+#       23 2026-12-14 全メニューに -O を付け、マウスを動かしただけでメニューが閉じないようにした
+#       22 2026-12-14 メニューをマウスボタンを離したとき(MouseUp)に開くよう変更。押したままドラッグせずクリックで選べる
+#       21 2026-12-14 ステータス右の日付をクリックすると祝日入りカレンダー(tmux-calendar.py)を tmux メニューで表示
+#       20 2026-12-03 Ctrl-Z 連打時の suspend-client を抑止し Prefix 待機状態を維持するよう変更
+#       19 2026-11-28 コピーモード右クリックメニューを「Copy to host (OSC52)」と「Copy to Windows (clip.exe)」の2択に分割(wt.exeのOSC 52固まり対策)
+#       18 2026-11-23 「Paste from Windows」を tmux-winpaste.bash に分離。ssh経由時は ssh_cli.py のクリップボードブリッジから取得
+#       17 2026-11-23 ssh先でもコピーできるよう「Copy to Windows」をOSC 52化。「Paste from Windows」はssh経由時に案内表示・末尾改行を付けない。terminal-features/overridesを添字指定にして再読込時の重複と上書き消失を解消
+#       16 2026-11-19 OSC 52クリップボード連携(set-clipboard, terminal-features/overrides)を追加
+#       15 2026-11-04 Meta+! (M-!) によるウィンドウ生成および不要なデフォルト!の割り当てを解除
+#       14 2026-02-22 range機能と MouseDown1Status を用いて session領域のみ左クリックを有効化
+################################
+
+# Prefix は C-z。押した瞬間に点滅を開始するため、prefix オプションではなく root のキー割り当てで実現する
+# (prefix オプションのキーにはコマンドを付けられない)
+# root の割り当ては全セッションに効くので、prefix を個別に設定したセッションでは C-z を横取りせず中へ流す。
+# ssh_cli.py は表層セッションの prefix を C-\ (旧版は None)にして、内側の tmux に C-z を渡している。
+# 通常のセッションと区別するため、全体の既定値は、実際には押されないキー User999 にしておく
+set -g prefix User999
+set -g @prefix_gen 0
+set -g @prefix_blink 0
+bind-key -n C-z if -F '#{!=:#{prefix},User999}' { send-keys C-z } {
+  set -g @prefix_blink 0
+  set -gF @prefix_gen '#{e|+:#{@prefix_gen},1}'
+  switch-client -T prefix
+  refresh-client -S
+  run-shell -b 'bash ~/myworks/rcs/tmux-prefix-blink.bash "#{client_name}" "#{@prefix_gen}"'
+}
+
+# Ctrl-Z 連打時の suspend-client を抑止し、Prefix 待機状態を維持する (点滅は赤からやり直し)
+bind-key C-z {
+  set -g @prefix_blink 0
+  set -gF @prefix_gen '#{e|+:#{@prefix_gen},1}'
+  switch-client -T prefix
+  refresh-client -S
+  run-shell -b 'bash ~/myworks/rcs/tmux-prefix-blink.bash "#{client_name}" "#{@prefix_gen}"'
+}
+
+# prefix オプションは使っていないので、C-z をペインへ送る Prefix C-b は明示的に割り当てる
+bind-key C-b send-keys C-z
+
+# ssh_cli.py の表層セッションで C-\ を2回押すと、C-\ を中へ送る
+bind-key 'C-\' send-prefix
+
+# Meta+! によるウィンドウ立ち上げや誤爆の無効化
+unbind-key -n M-!
+unbind-key !
+
+# 画像などのエスケープシーケンスを親ターミナルに透過する
+# DCS passthrough（エスケープシーケンスの通過）を有効化
+set -g allow-passthrough on
+set-option -g allow-passthrough on
+
+# 端末情報環境変数を更新対象に追加
+set -ga update-environment TERM
+set -ga update-environment TERM_PROGRAM
+
+# Windows Terminal等のSixel対応 + OSC 52 クリップボード連携 (親ターミナル/ssh元へのコピー同期)
+# -a で追記すると source-file のたびに重複するため、添字を固定して設定する
+set -s set-clipboard on
+set -s terminal-features[10] '*:sixel:clipboard'
+
+# ウィンドウサイズ計算を接続クライアント最大に同期
+setw -g aggressive-resize on
+set -g window-size latest
+
+# 端末のセル寸法(px)が変わってもペインに伝わらない tmux の問題を補正する (yazi の Sixel 画像の縮み対策)
+# 再読込で重複しないよう添字を固定する
+set-hook -g client-attached[90] "run-shell -b 'bash ~/myworks/rcs/tmux-cellsync.bash'"
+set-hook -g client-resized[90] "run-shell -b 'bash ~/myworks/rcs/tmux-cellsync.bash'"
+set-hook -g session-window-changed[90] "run-shell -b 'bash ~/myworks/rcs/tmux-cellsync.bash'"
+
+# # ターミナル識別用の環境変数を引き継ぐ
+# set -ga update-environment TERM
+# set -ga update-environment TERM_PROGRAM
+
+setw -g mode-keys vi # コピーモードのキー操作をvi互換にする
+bind -T copy-mode-vi v send -X begin-selection # コピーモードで v を押すと選択開始（Vimの v 挙動）
+bind -T copy-mode-vi y send -X copy-selection-and-cancel # ついでに y でヤンク（コピー）も設定しておくと便利
+# bind -T copy-mode-vi C-v send -X rectangle-toggle # 矩形選択も C-v でできるようにするならこれ
+
+# プレフィックスキー（モードキー）後に Ctrl+n で下ペインへ移動、Ctrl+p で上ペインへ移動
+bind-key -r h select-pane -L
+bind-key -r j select-pane -D
+bind-key -r k select-pane -U
+bind-key -r l select-pane -R
+
+bind % split-window -h -c '#{pane_current_path}'
+bind \" split-window -v -c '#{pane_current_path}'
+
+# ==============================================================================
+# 🌟 Color Pallet
+# ==============================================================================
+
+#set-option -g default-terminal screen-256color
+set -s terminal-overrides[0] 'xterm:colors=256'
+
+set -g @status_fg "#11111b" # default
+set -g @status_bg "#000000" # default
+set -g @tmux_menu "#89b4fa"
+set -g @tmux_menu_cmd_a "#f38ba8"
+set -g @tmux_menu_cmd_b "#89f3a6"
+set -g @window_inactive "#89b4fa"
+set -g @window_active_bg "#8bf3a8"
+set -g @unselectable_bg "#cecece"
+set -g @window_bell_fg "#000000" # 警告用の赤系
+set -g @window_bell_bg "#f38ba8" # 警告用の赤系
+set -g @window_active_ico " "
+set -g @window_inactive_ico " "
+
+# ==============================================================================
+# 🌟 Status Bar Appearance (Nerd Font & Pill Shape)
+# ==============================================================================
+set-option -g status-position bottom
+# set -g window-style 'fg=colour240,bg=black'
+set -g window-style 'fg=colour240,bg=default'
+# set -g window-active-style 'fg=white,bg=black'
+set -g window-active-style 'fg=white,bg=default'
+set-option -g status-style bg=default,fg=white
+set-option -g status-justify left
+
+# ~/.tmux.conf に追記する内容
+
+setw -g window-status-bell-style "fg=#{@status_bg},blink"
+set -g bell-action other
+set -g visual-bell off
+
+# 左側 (Session & Host & Prefix Indicator)
+set -g status-interval 1
+# Prefix 待機中の色。@prefix_blink は tmux-prefix-blink.bash が 0.5 秒ごとに切り替える (0=赤, 1=緑)
+set -g @tmux_menu_cmd "#{?@prefix_blink,#{@tmux_menu_cmd_b},#{@tmux_menu_cmd_a}}"
+set-option -g status-left-length 80 # 最大表示文字数の上限
+set -g @status-left-part-menu "#[fg=#{@tmux_menu}]#[bg=default]#[fg=#{@status_fg},bg=#{@tmux_menu}] 󰍜 #S#[fg=#{@tmux_menu}]#[bg=#{@unselectable_bg}]"
+set -g @status-left-part-menu-active "#[fg=#{E:@tmux_menu_cmd}]#[bg=default]#[fg=#{@status_fg}]#[bg=#{E:@tmux_menu_cmd}]#[bold]  #S#[fg=#{@status_bg}]#[bg=#{E:@tmux_menu_cmd}]#[bold]#[fg=#{@status_fg}]#[bold] CMD #[fg=#{E:@tmux_menu_cmd}]#[bg=#{@unselectable_bg}]#[nobold]"
+set-option -g status-left "#[range=user|session_menu]#{?client_prefix,#{E:@status-left-part-menu-active},#{E:@status-left-part-menu}}#[norange]#[bg=#{@unselectable_bg},fg=#{@status_fg}] #H#[fg=#{@unselectable_bg},bg=default]"
+
+# 右側 (IME + Time) - 独立したカプセル
+set-option -g status-right-length 100
+set-option -g status-right "#[fg=#{@unselectable_bg},bg=default]#[fg=#{@status_fg},bg=#{@unselectable_bg}]#[range=user|calendar]󱛡 %m/%d %H:%M #[norange]#[fg=#{@unselectable_bg},bg=default]"
+
+# ウィンドウ一覧用
+## 隙間（セパレータ）無し
+set-window-option -g window-status-separator ""
+# ウィンドウ一覧用
+## ウィンドウ一覧 (アクティブ)
+# set-window-option -g window-status-current-format "#[fg=black,bg=default#{@window_active_bg}  ]#[fg=#{@status_fg},bg=#{@window_active_bg},bold] #{@window_active_ico}#I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_active_bg},bg=#{@status_bg}  ]"
+set-window-option -g window-status-current-format "#[fg=#{@window_active_bg},bg=default]#[fg=#{@status_fg},bg=#{@window_active_bg},bold]#{@window_active_ico}#I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_active_bg},bg=default]"
+## ウィンドウ一覧 (非アクティブ)
+# set-window-option -g window-status-format "#{?window_bell_flag,#[fg=black]#[bg=#{@window_bell_bg}]#[blink]#[fg=#{@window_bell_fg}]#[bg=#{@window_bell_bg}]#[blink] #{@window_inactive_ico}#I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_bell_bg}]#[bg=#{@status_bg}]#[noblink],#[fg=black]#[bg=#{@window_inactive}]#[fg=black]#[bg=#{@window_inactive}]  #I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_inactive}]#[bg=#{@status_bg}]}"
+set-window-option -g window-status-format "#{?window_bell_flag,#[fg=black]#[bg=#{@window_bell_bg}]#[blink]#[fg=#{@window_bell_fg}]#[bg=#{@window_bell_bg}]#[blink]#{@window_inactive_ico}#I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_bell_bg}]#[bg=#{@status_bg}]#[noblink],#[fg=#{@window_inactive}]#[bg=default]#[fg=black]#[bg=#{@window_inactive}]  #I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_inactive}]#[bg=default]}"
+
+# ==============================================================================
+# 🖱️ Mouse Context Menu with Quick Keys
+# ==============================================================================
+
+# マウス有効化
+set -g mouse on
+
+# --- 1. 通常時の右クリックメニュー (Root Context) ---
+# 押した瞬間ではなく離したときに開く(押したままドラッグして選ぶ必要をなくし、開いた後にクリックで選ぶ)
+unbind-key -n MouseDown3Pane
+bind-key -n MouseUp3Pane display-menu -O -x M -y M -T " 󰍽 Context Menu " \
+  "󰌑 Enter"                            n  "send-keys Enter" \
+  "󰼨 Ctrl-P"                           ^  "send-keys C-p" \
+  "󰼧 Ctrl-N"                           v  "send-keys C-n" \
+  "󱊷 Escape"                           e  "send-keys Escape" \
+  "󰅙 Ctrl-C"                           C  "send-keys C-c" \
+  "󰍜 More Keys >"                      k  "display-menu -O -x M -y M -T \" 󰌌 Soft Keyboard \" \
+    \"󰌒 Tab\" t \"send-keys Tab\" \
+    \"󰌍 Backspace\" b \"send-keys BSpace\" \
+    \"󰆴 Delete\" x \"send-keys DC\" \
+    \"\" \
+    \"󰁝 Up\" k \"send-keys Up\" \
+    \"󰁅 Down\" j \"send-keys Down\" \
+    \"󰁍 Left\" h \"send-keys Left\" \
+    \"󰁔 Right\" l \"send-keys Right\" \
+    \"\" \
+    \"󰞂 PageUp\" u \"send-keys PageUp\" \
+    \"󰞃 PageDown\" d \"send-keys PageDown\" \
+    \"󰜰 Home\" ^ \"send-keys Home\" \
+    \"󰜱 End\" $ \"send-keys End\" \
+    \"\" \
+    \"󰘖 F-Keys...\" f \"display-menu -O -x M -y M -T \\\" 󰘖 Function Keys \\\" \\\"F1\\\" \\\"\\\" \\\"send-keys F1\\\" \\\"F5\\\" \\\"\\\" \\\"send-keys F5\\\" \\\"F12\\\" \\\"\\\" \\\"send-keys F12\\\"\"" \
+  "" \
+  "󰅍 Paste [#{=20:buffer_sample}...]" p  paste-buffer \
+  "󰖳 Paste from Windows"               P  "run-shell 'bash ~/myworks/rcs/tmux-winpaste.bash #{client_pid} #{pane_id}'" \
+  "" \
+  "󰚩 Toggle Gemini CLI"                y  "send-keys C-y" \
+  "" \
+  "󰉋 yazi 起動"                        z  "if-shell -F '#{m:*sh,#{pane_current_command}}' 'send-keys yazi Enter' 'display-popup -E -w 90% -h 90% -d \"#{pane_current_path}\" yazi'" \
+  "󰅖 yazi 終了"                        Z  "if-shell -F '#{==:#{pane_current_command},yazi}' 'send-keys Escape ; run-shell -d 0.3 \"\" ; send-keys Escape ; run-shell -d 0.3 \"\" ; send-keys q' 'display-message \"このペインで yazi は動いていない\"'" \
+  "" \
+  "󰆏 Copy Mode"                        c  copy-mode \
+  "" \
+  "󰤻 Split Pane (↑Horz)"                "-" "split-window -vb -c '#{pane_current_path}'" \
+  "󰤼 Split Pane (󰁍Vert)"                "|" "split-window -hfb -c '#{pane_current_path}'" \
+  "󰤼 Split Pane (Vert󰁔)"                "|" "split-window -hf -c '#{pane_current_path}'" \
+  "" \
+  "󰗽 Logout Window shell"              d  "send-keys C-d" \
+
+# --- 2. コピーモード（選択中）の右クリックメニュー ---
+unbind-key -T copy-mode-vi MouseDown3Pane
+bind-key -T copy-mode-vi MouseUp3Pane display-menu -O -x M -y M -T " 󰆏 Copy Mode " \
+  "󰆏 Copy"              y  "send-keys -X copy-selection-and-cancel" \
+  "󰖳 Copy to host (OSC52)"       Y  "send-keys -X copy-pipe-and-cancel \"tmux load-buffer -w -b osc52 -\"" \
+  "󰖳 Copy to Windows (clip.exe)" W  "send-keys -X copy-pipe-and-cancel \"iconv -c -f utf-8 -t utf-16le | /mnt/c/Windows/System32/clip.exe\"" \
+  "󰃢 Clear"             c  "send-keys -X clear-selection" \
+  "" \
+  "󰅙 Cancel"            q  "send-keys -X cancel" \
+
+unbind-key -T copy-mode MouseDown3Pane
+bind-key -T copy-mode MouseUp3Pane display-menu -O -x M -y M -T " 󰆏 Copy Mode " \
+  "󰆏 Copy"              y  "send-keys -X copy-selection-and-cancel" \
+  "󰖳 Copy to host (OSC52)"       Y  "send-keys -X copy-pipe-and-cancel \"tmux load-buffer -w -b osc52 -\"" \
+  "󰖳 Copy to Windows (clip.exe)" W  "send-keys -X copy-pipe-and-cancel \"iconv -c -f utf-8 -t utf-16le | /mnt/c/Windows/System32/clip.exe\"" \
+  "󰃢 Clear"             c  "send-keys -X clear-selection" \
+  "" \
+  "󰅙 Cancel"            q  "send-keys -X cancel" \
+
+# --- 3. ドラッグ終了時の自動コピー無効化 ---
+unbind-key -T copy-mode-vi MouseDragEnd1Pane
+unbind-key -T copy-mode    MouseDragEnd1Pane
+
+# --- 4. ステータスバーの右クリックメニュー (完全廃止) ---
+unbind-key -n MouseDown3Status
+
+# --- 5. ステータスバー左端 (Session Name領域) の左クリックメニュー ---
+# ホスト名など、range外の左端をクリックした場合は何もしない
+unbind-key -n MouseDown1StatusLeft
+
+# range部分(session_menu/calendar)またはウィンドウタブをクリックした場合の処理
+# 条件: クリックされた範囲が 'session_menu' ならメニューを展開、'calendar' ならカレンダーを tmux メニューで表示。それ以外(ウィンドウなど)なら標準のタブ切り替えを行う
+# メニューはボタンを離したとき(MouseUp1Status)に開く。押したとき(MouseDown1Status)はウィンドウのタブ切り替えだけ
+bind-key -n MouseDown1Status if -F '#{||:#{==:#{mouse_status_range},session_menu},#{==:#{mouse_status_range},calendar}}' \
+  '' \
+  'select-window -t ='
+bind-key -n MouseUp1Status if -F '#{==:#{mouse_status_range},session_menu}' \
+  'display-menu -O -T "#[align=centre] #{session_name} " -t = -x M -y W \
+    " New Window"     w new-window \
+    "" \
+    "󰗽 Detach TMUX"    d detach-client' \
+  { if -F '#{==:#{mouse_status_range},calendar}' \
+      { run-shell -b 'python3 ~/myworks/rcs/tmux-calendar.py --menu "#{client_name}"' } \
+      { } }
+```
+
+```bash:tmux-cellsync.bash
+#!/usr/bin/env bash
+# 目的: 端末のセル寸法(px)を、表示中の tmux ウィンドウの全ペインへ伝え直す (yazi 等の Sixel 画像の縮み対策)
+# 背景: tmux 3.6 は桁数・行数が同じならピクセル寸法だけの変化を無視し、ペインに古い値(8x8 や既定の 16x32)が残る。
+#       桁数・行数が変わったときも、端末からの寸法の応答より先に既定値を配ってしまう。
+# 機能: クライアントとウィンドウのセル寸法が違うときだけ、一瞬縮めて戻し、正しい寸法を配り直させる。
+#       .tmux.conf のフック(client-attached, client-resized, session-window-changed)から呼ぶ
+# 履歴: 001 2026-12-21 初版
+
+sock="${TMUX%%,*}"
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/tmux-cellsync-$(id -u)-$(basename "${sock:-default}").lock" || exit 0
+flock -w 10 9 || exit 0
+
+list() {
+    tmux list-clients -F '#{client_cell_width}x#{client_cell_height} #{window_cell_width}x#{window_cell_height} #{window_id} #{window_width} #{window_height} #{window_panes} #{window_zoomed_flag} #{window-size} #{window_layout}' 2>/dev/null
+}
+
+for _ in 1 2 3 4 5; do
+    sleep 0.3    # 端末からの寸法の応答を待つ
+    clients=$(list)
+    pending=0
+    while read -r cell wcell win w h panes zoomed mode layout; do
+        [[ -z $win || $mode == manual || $cell == "$wcell" ]] && continue
+        # 同じウィンドウを見ている別のクライアントの寸法に合っているなら触らない
+        grep -q "^$wcell $wcell $win " <<< "$clients" && continue
+        pending=1
+        [[ $cell == 0x* || $cell == *x0 ]] && continue    # まだ応答が無い
+        # 分割した全ペインの大きさが必ず変わるよう、ペイン数だけ縮める
+        (( w > panes * 4 && h > panes * 3 )) || continue
+        tmux resize-window -t "$win" -x $((w - panes)) -y $((h - panes))
+        sleep 0.3
+        tmux set-option -wu -t "$win" window-size    # resize-window が付けた manual を外すと元の大きさに戻る
+        sleep 0.3
+        (( zoomed )) || tmux select-layout -t "$win" "$layout" >/dev/null 2>&1
+    done <<< "$clients"
+    (( pending )) || break
+done
+exit 0
+```
+
+```bash:tmux-prefix-blink.bash
+#!/bin/bash
+# 目的: tmux の Prefix 待機中、ステータス左端の色を 0.5 秒間隔で切り替える
+#       (status-interval は最短1秒なので、refresh-client -S で自前で再描画する)
+# 使い方: tmux-prefix-blink.bash <client_name> <世代番号>   (.tmux.conf の run-shell -b から呼ぶ)
+#       Prefix 待機が終わるか、Prefix が押し直されて世代番号が変わったら終了する
+# 履歴: 1 2026-12-15 初版
+
+client="$1"
+gen="$2"
+phase=0
+
+while sleep 0.5; do
+  tmux list-clients -F '#{client_name} #{client_prefix} #{@prefix_gen}' 2>/dev/null \
+    | grep -qxF "$client 1 $gen" || exit 0
+  phase=$(( 1 - phase ))
+  tmux set -g @prefix_blink "$phase" \; refresh-client -S -t "$client" 2>/dev/null || exit 0
+done
+```
+
+```bash:tmux-winpaste.bash
+#!/bin/bash
+# 目的: tmuxの「Paste from Windows」本体。操作しているクライアントの手元Windowsクリップボードを貼り付ける
+#       - ssh経由: ssh_cli.py のクリップボードブリッジ(@clip_sock のUnixソケット)から取得
+#       - ローカル(WSL): このホストの powershell.exe で Get-Clipboard
+# 使い方: tmux-winpaste.bash <client_pid> <pane_id>   (.tmux.conf の run-shell から呼ぶ)
+# 履歴: 1 2026-11-23 初版
+
+set -o pipefail
+
+client_pid="$1"
+pane_id="$2"
+buf="win_tmp"
+ps_exe="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+fail() {
+    tmux display-message "Paste from Windows: $1"
+    exit 1
+}
+
+# クライアントがssh経由かどうか(tmuxクライアントプロセスの環境変数で判定)
+is_ssh=0
+if [ -n "$client_pid" ] && grep -qz '^SSH_CONNECTION=' "/proc/$client_pid/environ" 2>/dev/null; then
+    is_ssh=1
+fi
+
+if [ "$is_ssh" = 1 ]; then
+    sock="$(tmux show-options -sv @clip_sock 2>/dev/null)"
+    [ -n "$sock" ] || fail "クリップボードブリッジ未設定(ssh_cli.py で接続していない?)"
+    [ -S "$sock" ] || fail "ブリッジのソケットが無い: $sock"
+    curl -sSf --max-time 15 --unix-socket "$sock" http://clip/clip | tmux load-buffer -b "$buf" - \
+        || fail "ブリッジから取得できない(切断済み?): $sock"
+else
+    [ -x "$ps_exe" ] || fail "powershell.exe が無い(WSLではない?)"
+    "$ps_exe" -NoProfile -Command \
+        '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::Out.Write((Get-Clipboard -Raw))' \
+        | tr -d '\r' | tmux load-buffer -b "$buf" - \
+        || fail "Get-Clipboard に失敗"
+fi
+
+tmux paste-buffer -p -d -b "$buf" ${pane_id:+-t "$pane_id"}
+```
+
+```python:tmux-calendar.py
+#!/usr/bin/env python3
+# 目的: tmux のステータスバーの日付をクリックしたときに出す、コンパクトな月カレンダー(tmux メニュー)
+#       - 日曜始まり。土曜は青、日曜と日本の祝日は赤(赤が優先)。今日は反転表示
+#       - 祝日は外部モジュールなしで法律の規則から計算する(振替休日・国民の休日も含む)
+#       - メニューのキー h: 前月  l: 翌月  k: 前年  j: 翌年  t: 今月  q/Esc: 閉じる
+# 使い方: tmux-calendar.py --menu <client_name> [YYYY MM]   (.tmux.conf の run-shell から呼ぶ)
+#         tmux-calendar.py [YYYY MM]                        (端末に表示。確認用)
+# 履歴: 7 2026-12-15 5週で終わる1月の空行に「1」が並ぶ不具合を修正
+#       6 2026-12-14 必ず6週表示(足りない週は空行)
+#       5 2026-12-14 必ず5週表示(6週目は1週目の空きに回す)。-O でマウス移動で閉じないように
+#       4 2026-12-14 メニューの並びを 祝日説明→カレンダー の順に変更
+#       3 2026-12-14 メニューの右端を日付カプセルの右端にそろえる
+#       2 2026-12-14 display-popup から display-menu(tmux メニュー)に変更
+#       1 2026-12-14 初版
+
+import calendar
+import datetime as dt
+import os
+import shlex
+import subprocess
+import sys
+
+# 端末用(ANSI)と tmux メニュー用(#[...])の色
+ANSI = dict(red="\x1b[91m", blue="\x1b[94m", dim="\x1b[2m", rev="\x1b[7m", rst="\x1b[0m")
+TMUX = dict(red="#[fg=red]", blue="#[fg=blue]", dim="", rev="#[reverse]", rst="#[fg=default,noreverse]")
+
+
+def nth_monday(y, m, n):
+    first = dt.date(y, m, 1)
+    return first + dt.timedelta(days=(7 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def equinox(y, base):
+    # 1980〜2099年で使える近似式
+    return int(base + 0.242194 * (y - 1980) - (y - 1980) // 4)
+
+
+def base_holidays(y):
+    """振替休日・国民の休日を除く祝日 {date: 名前}"""
+    d = dt.date
+    h = {d(y, 1, 1): "元日"}
+    h[nth_monday(y, 1, 2) if y >= 2000 else d(y, 1, 15)] = "成人の日"
+    h[d(y, 2, 11)] = "建国記念の日"
+    if y >= 2020:
+        h[d(y, 2, 23)] = "天皇誕生日"
+    h[d(y, 3, equinox(y, 20.8431))] = "春分の日"
+    h[d(y, 4, 29)] = "昭和の日" if y >= 2007 else "みどりの日"
+    h[d(y, 5, 3)] = "憲法記念日"
+    if y >= 2007:
+        h[d(y, 5, 4)] = "みどりの日"
+    h[d(y, 5, 5)] = "こどもの日"
+    # 海の日・山の日・スポーツの日は東京五輪の年に移動した
+    umi = {2020: d(2020, 7, 23), 2021: d(2021, 7, 22)}
+    yama = {2020: d(2020, 8, 10), 2021: d(2021, 8, 8)}
+    sports = {2020: d(2020, 7, 24), 2021: d(2021, 7, 23)}
+    if y >= 2003:
+        h[umi.get(y, nth_monday(y, 7, 3))] = "海の日"
+    if y >= 2016:
+        h[yama.get(y, d(y, 8, 11))] = "山の日"
+    h[nth_monday(y, 9, 3) if y >= 2003 else d(y, 9, 15)] = "敬老の日"
+    h[d(y, 9, equinox(y, 23.2488))] = "秋分の日"
+    h[sports.get(y, nth_monday(y, 10, 2) if y >= 2000 else d(y, 10, 10))] = (
+        "スポーツの日" if y >= 2020 else "体育の日")
+    h[d(y, 11, 3)] = "文化の日"
+    h[d(y, 11, 23)] = "勤労感謝の日"
+    if 1989 <= y <= 2018:
+        h[d(y, 12, 23)] = "天皇誕生日"
+    if y == 2019:
+        h[d(2019, 5, 1)] = "即位の日"
+        h[d(2019, 10, 22)] = "即位礼正殿の儀"
+    return h
+
+
+def holidays(y):
+    h = base_holidays(y)
+    one = dt.timedelta(days=1)
+    # 国民の休日: 前日と翌日が祝日に挟まれた平日
+    for day in sorted(h):
+        mid = day + one
+        if mid not in h and mid + one in h and mid.weekday() != 6:
+            h[mid] = "国民の休日"
+    # 振替休日: 日曜の祝日のあと、最初の祝日でない日
+    for day in sorted(h):
+        if day.weekday() == 6 and h[day] != "振替休日":
+            sub = day + one
+            while sub in h:
+                sub += one
+            h[sub] = "振替休日"
+    return h
+
+
+def render(y, m, today, c):
+    """週の行のリストと、その月の祝日の行のリストを返す"""
+    hol = {k: v for k, v in holidays(y).items() if k.month == m}
+    weeks = [c["red"] + " 日" + c["rst"] + " 月 火 水 木 金" + c["blue"] + " 土" + c["rst"]]
+    rows = calendar.Calendar(firstweekday=6).monthdatescalendar(y, m)  # 日曜始まり
+    # 月によって高さが変わらないよう、足りない週は空行で埋めて必ず6週で表示する
+    while len(rows) < 6:
+        rows.append([None] * 7)
+    for week in rows:
+        line = ""
+        for i, day in enumerate(week):
+            if day is None or day.month != m:
+                line += "   "
+                continue
+            color = c["red"] if (i == 0 or day in hol) else c["blue"] if i == 6 else ""
+            cell = f"{day.day:2d}"
+            if day == today:
+                cell = c["rev"] + cell
+            line += " " + color + cell + c["rst"]
+        weeks.append(line)
+    names = [f"{c['red']}{day.day:3d}{c['rst']} {c['dim']}{name}{c['rst']}" for day, name in sorted(hol.items())]
+    return weeks, names
+
+
+# 日付カプセルのすぐ上: 右端の丸い端(1桁)を除いた位置にメニューの右端をそろえ、ステータス行の真上に出す
+X_POS = "#{e|-:#{e|-:#{client_width},#{popup_width}},1}"
+
+
+def shift(y, m, months):
+    n = y * 12 + (m - 1) + months
+    return n // 12, n % 12 + 1
+
+
+def show_menu(client, y, m, today):
+    weeks, names = render(y, m, today, TMUX)
+    me = shlex.quote(os.path.abspath(__file__))
+
+    def go(yy, mm):
+        return f"run-shell -b \"python3 {me} --menu {shlex.quote(client)} {yy} {mm}\""
+
+    items = []
+    if names:
+        for line in names:
+            items += ["-" + line, "", ""]  # 先頭の - で選択不可(薄く表示)
+        items += [""]
+    for line in weeks:
+        items += [line, "", ""]  # 選んでも何もしない行
+    items += [""]
+    items += ["‹ 前月", "h", go(*shift(y, m, -1)), "› 翌月", "l", go(*shift(y, m, 1)),
+              "« 前年", "k", go(y - 1, m), "» 翌年", "j", go(y + 1, m)]
+    if (y, m) != (today.year, today.month):
+        items += ["󰃭 今月", "t", go(today.year, today.month)]
+    subprocess.run(["tmux", "display-menu", "-O", "-c", client, "-T", f"#[align=centre] 󱛡 {y}年{m}月 ",
+                    "-x", X_POS, "-y", "S", "--", *items], check=False)
+
+
+def main():
+    today = dt.date.today()
+    args = sys.argv[1:]
+    client = None
+    if args[:1] == ["--menu"]:
+        client, args = args[1], args[2:]
+    y, m = (int(args[0]), int(args[1])) if len(args) >= 2 else (today.year, today.month)
+    if client:
+        show_menu(client, y, m, today)
+    else:
+        weeks, names = render(y, m, today, ANSI)
+        print(f"{y}年{m}月".center(18))
+        print("\n".join(weeks + names))
 
 
 if __name__ == "__main__":
