@@ -298,7 +298,8 @@ tmux paste-buffer -p -d -b "$buf" ${pane_id:+-t "$pane_id"}
 #       - メニューのキー h: 前月  l: 翌月  k: 前年  j: 翌年  t: 今月  q/Esc: 閉じる
 # 使い方: tmux-calendar.py --menu <client_name> [YYYY MM]   (.tmux.conf の run-shell から呼ぶ)
 #         tmux-calendar.py [YYYY MM]                        (端末に表示。確認用)
-# 履歴: 7 2026-12-15 5週で終わる1月の空行に「1」が並ぶ不具合を修正
+# 履歴: 8 2026-12-23 tmux 3.0a 対応 (3.2未満では -O を外し -x R を使うようバージョン判定を追加)
+#       7 2026-12-15 5週で終わる1月の空行に「1」が並ぶ不具合を修正
 #       6 2026-12-14 必ず6週表示(足りない週は空行)
 #       5 2026-12-14 必ず5週表示(6週目は1週目の空きに回す)。-O でマウス移動で閉じないように
 #       4 2026-12-14 メニューの並びを 祝日説明→カレンダー の順に変更
@@ -309,6 +310,7 @@ tmux paste-buffer -p -d -b "$buf" ${pane_id:+-t "$pane_id"}
 import calendar
 import datetime as dt
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -406,8 +408,18 @@ def render(y, m, today, c):
     return weeks, names
 
 
-# 日付カプセルのすぐ上: 右端の丸い端(1桁)を除いた位置にメニューの右端をそろえ、ステータス行の真上に出す
+# 日付カプセルのすぐ上: 右端の丸い端(1桁)を除いた位置にメニューの右端をそろえ、ステータス行の真上に出す (tmux 3.2+)
 X_POS = "#{e|-:#{e|-:#{client_width},#{popup_width}},1}"
+
+
+def tmux_version():
+    """tmux のバージョンを (major, minor) で返す (取得失敗時は (0, 0))"""
+    try:
+        out = subprocess.check_output(["tmux", "-V"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"(\d+)\.(\d+)", out)
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    except OSError:
+        return (0, 0)
 
 
 def shift(y, m, months):
@@ -434,8 +446,13 @@ def show_menu(client, y, m, today):
               "« 前年", "k", go(y - 1, m), "» 翌年", "j", go(y + 1, m)]
     if (y, m) != (today.year, today.month):
         items += ["󰃭 今月", "t", go(today.year, today.month)]
-    subprocess.run(["tmux", "display-menu", "-O", "-c", client, "-T", f"#[align=centre] 󱛡 {y}年{m}月 ",
-                    "-x", X_POS, "-y", "S", "--", *items], check=False)
+    cmd = ["tmux", "display-menu"]
+    if tmux_version() >= (3, 2):
+        cmd += ["-O", "-x", X_POS]
+    else:
+        cmd += ["-x", "R"]
+    cmd += ["-c", client, "-T", f"#[align=centre] 󱛡 {y}年{m}月 ", "-y", "S", "--", *items]
+    subprocess.run(cmd, check=False)
 
 
 def main():
@@ -491,7 +508,7 @@ tmux 3.0a では 3.1〜3.4 以降で追加されたオプション・構文が�
 - Prefix 点滅の世代管理から `#{e|+:...}` (3.1+) を外し、`run-shell -b` 側の PID (`$$`) を `@prefix_gen` に設定
 - `display-menu -O` (3.2+) の `-O` を除去、`display-popup` (3.1+) を `new-window` に、`run-shell -d` (3.1+) を `run-shell "sleep 0.3"` に代替
 - `#[range=user|...]` / `#{mouse_status_range}` (3.4+) を外し、`MouseUp1StatusLeft` / `MouseUp1StatusRight` に変更
-  - ※カレンダー表示を使う場合は `tmux-calendar.py` 内の `-O` と `#{e|-:...}` / `#{popup_width}` も 3.0a 対応が必要
+  - `tmux-calendar.py` 側もバージョン判定を追加し、tmux 3.2 未満では `-O` を外して `-x R` を使うよう 3.0a 対応済み
 
 ```config
 # 目的と機能: tmux 3.0a 専用設定 (Nerd Font対応・モダンUI化・Pill/カプセル型)
