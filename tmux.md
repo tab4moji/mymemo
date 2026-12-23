@@ -481,6 +481,236 @@ done
 
 [./windowsterminal_settings.png](./windowsterminal_settings.png)
 
+#### .tmux.conf.30a (tmux 3.0a 専用)
+
+tmux 3.0a では 3.1〜3.4 以降で追加されたオプション・構文がエラーになるため、以下を 3.0a 互換へ書き換えた専用版。
+
+- `allow-passthrough` (3.3+) を削除（3.0a は既定で DCS passthrough 有効）
+- `terminal-features` (3.2+) を `terminal-overrides[10] '*:Ms=\E]52;c;%p2%s\007'` に変更（OSC 52 のみ対応、ネイティブ Sixel および `tmux-cellsync.bash` は除外）
+- `window-status-bell-style` に `-F` を付けて読み込み時展開に変更（スタイル内フォーマット評価は 3.2+）
+- Prefix 点滅の世代管理から `#{e|+:...}` (3.1+) を外し、`run-shell -b` 側の PID (`$$`) を `@prefix_gen` に設定
+- `display-menu -O` (3.2+) の `-O` を除去、`display-popup` (3.1+) を `new-window` に、`run-shell -d` (3.1+) を `run-shell "sleep 0.3"` に代替
+- `#[range=user|...]` / `#{mouse_status_range}` (3.4+) を外し、`MouseUp1StatusLeft` / `MouseUp1StatusRight` に変更
+  - ※カレンダー表示を使う場合は `tmux-calendar.py` 内の `-O` と `#{e|-:...}` / `#{popup_width}` も 3.0a 対応が必要
+
+```config
+# 目的と機能: tmux 3.0a 専用設定 (Nerd Font対応・モダンUI化・Pill/カプセル型)
+#             .tmux.conf (tmux 3.6向け) をベースに、3.1〜3.4以降で追加された構文・オプションを
+#             tmux 3.0a 互換へ書き換えたもの
+# 履歴: 1 2026-12-23 .tmux.conf(履歴26)から tmux 3.0a 専用版を作成
+################################
+
+# Prefix は C-z。押した瞬間に点滅を開始するため、prefix オプションではなく root のキー割り当てで実現する
+# (prefix オプションのキーにはコマンドを付けられない)
+# root の割り当ては全セッションに効くので、prefix を個別に設定したセッションでは C-z を横取りせず中へ流す。
+# ssh_cli.py は表層セッションの prefix を C-\ (旧版は None)にして、内側の tmux に C-z を渡している。
+# 通常のセッションと区別するため、全体の既定値は、実際には押されないキー User999 にしておく
+# (3.0a は算術フォーマット #{e|+:...} 未対応のため、世代番号は run-shell 側の PID で更新する)
+set -g prefix User999
+set -g @prefix_gen 0
+set -g @prefix_blink 0
+bind-key -n C-z if -F '#{!=:#{prefix},User999}' { send-keys C-z } {
+  set -g @prefix_blink 0
+  switch-client -T prefix
+  refresh-client -S
+  run-shell -b 'g=$$; tmux set -g @prefix_gen "$g"; exec bash ~/myworks/rcs/tmux-prefix-blink.bash "#{client_name}" "$g"'
+}
+
+# Ctrl-Z 連打時の suspend-client を抑止し、Prefix 待機状態を維持する (点滅は赤からやり直し)
+bind-key C-z {
+  set -g @prefix_blink 0
+  switch-client -T prefix
+  refresh-client -S
+  run-shell -b 'g=$$; tmux set -g @prefix_gen "$g"; exec bash ~/myworks/rcs/tmux-prefix-blink.bash "#{client_name}" "$g"'
+}
+
+# prefix オプションは使っていないので、C-z をペインへ送る Prefix C-b は明示的に割り当てる
+bind-key C-b send-keys C-z
+
+# ssh_cli.py の表層セッションで C-\ を2回押すと、C-\ を中へ送る
+bind-key 'C-\' send-prefix
+
+# Meta+! によるウィンドウ立ち上げや誤爆の無効化
+unbind-key -n M-!
+unbind-key !
+
+# DCS passthrough は tmux 3.0a ではオプション無しで既定有効 (allow-passthrough は 3.3 以降)
+
+# 端末情報環境変数を更新対象に追加
+set -ga update-environment TERM
+set -ga update-environment TERM_PROGRAM
+
+# OSC 52 クリップボード連携 (親ターミナル/ssh元へのコピー同期)
+# 3.0a には terminal-features (3.2+) とネイティブ Sixel (3.4+) が無いため、terminal-overrides で Ms のみ指定する
+# -a で追記すると source-file のたびに重複するため、添字を固定して設定する
+set -s set-clipboard on
+set -s terminal-overrides[10] '*:Ms=\E]52;c;%p2%s\007'
+
+# ウィンドウサイズ計算を接続クライアント最大に同期
+setw -g aggressive-resize on
+set -g window-size latest
+
+# (3.0a にはネイティブ Sixel が無いため tmux-cellsync.bash フックは不要)
+
+setw -g mode-keys vi # コピーモードのキー操作をvi互換にする
+bind -T copy-mode-vi v send -X begin-selection # コピーモードで v を押すと選択開始（Vimの v 挙動）
+bind -T copy-mode-vi y send -X copy-selection-and-cancel # ついでに y でヤンク（コピー）も設定しておくと便利
+# bind -T copy-mode-vi C-v send -X rectangle-toggle # 矩形選択も C-v でできるようにするならこれ
+
+# プレフィックスキー（モードキー）後に vim 風にペイン移動
+bind-key -r h select-pane -L
+bind-key -r j select-pane -D
+bind-key -r k select-pane -U
+bind-key -r l select-pane -R
+
+bind % split-window -h -c '#{pane_current_path}'
+bind \" split-window -v -c '#{pane_current_path}'
+
+# ==============================================================================
+# 🌟 Color Pallet
+# ==============================================================================
+
+#set-option -g default-terminal screen-256color
+set -s terminal-overrides[0] 'xterm:colors=256'
+
+set -g @status_fg "#11111b" # default
+set -g @status_bg "#000000" # default
+set -g @tmux_menu "#89b4fa"
+set -g @tmux_menu_cmd_a "#f38ba8"
+set -g @tmux_menu_cmd_b "#89f3a6"
+set -g @window_inactive "#89b4fa"
+set -g @window_active_bg "#8bf3a8"
+set -g @unselectable_bg "#cecece"
+set -g @window_bell_fg "#000000" # 警告用の赤系
+set -g @window_bell_bg "#f38ba8" # 警告用の赤系
+set -g @window_active_ico " "
+set -g @window_inactive_ico " "
+
+# ==============================================================================
+# 🌟 Status Bar Appearance (Nerd Font & Pill Shape)
+# ==============================================================================
+set-option -g status-position bottom
+# set -g window-style 'fg=colour240,bg=black'
+set -g window-style 'fg=colour240,bg=default'
+# set -g window-active-style 'fg=white,bg=black'
+set -g window-active-style 'fg=white,bg=default'
+set-option -g status-style bg=default,fg=white
+set-option -g status-justify left
+
+# 3.0a はスタイルオプション内でのフォーマット展開に非対応のため -F で読み込み時に展開する
+setw -gF window-status-bell-style "fg=#{@status_bg},blink"
+set -g bell-action other
+set -g visual-bell off
+
+# 左側 (Session & Host & Prefix Indicator)
+# 3.0a は #[range=user|...] 未対応のため除去し、MouseUp1StatusLeft でメニューを開く
+set -g status-interval 1
+# Prefix 待機中の色。@prefix_blink は tmux-prefix-blink.bash が 0.5 秒ごとに切り替える (0=赤, 1=緑)
+set -g @tmux_menu_cmd "#{?@prefix_blink,#{@tmux_menu_cmd_b},#{@tmux_menu_cmd_a}}"
+set-option -g status-left-length 80 # 最大表示文字数の上限
+set -g @status-left-part-menu "#[fg=#{@tmux_menu}]#[bg=default]#[fg=#{@status_fg},bg=#{@tmux_menu}] 󰍜 #S#[fg=#{@tmux_menu}]#[bg=#{@unselectable_bg}]"
+set -g @status-left-part-menu-active "#[fg=#{E:@tmux_menu_cmd}]#[bg=default]#[fg=#{@status_fg}]#[bg=#{E:@tmux_menu_cmd}]#[bold]  #S#[fg=#{@status_bg}]#[bg=#{E:@tmux_menu_cmd}]#[bold]#[fg=#{@status_fg}]#[bold] CMD #[fg=#{E:@tmux_menu_cmd}]#[bg=#{@unselectable_bg}]#[nobold]"
+set-option -g status-left "#{?client_prefix,#{E:@status-left-part-menu-active},#{E:@status-left-part-menu}}#[bg=#{@unselectable_bg},fg=#{@status_fg}] #H#[fg=#{@unselectable_bg},bg=default]"
+
+# 右側 (Time) - 独立したカプセル (MouseUp1StatusRight でカレンダーを開く)
+set-option -g status-right-length 100
+set-option -g status-right "#[fg=#{@unselectable_bg},bg=default]#[fg=#{@status_fg},bg=#{@unselectable_bg}]󱛡 %m/%d %H:%M #[fg=#{@unselectable_bg},bg=default]"
+
+# ウィンドウ一覧用
+## 隙間（セパレータ）無し
+set-window-option -g window-status-separator ""
+## ウィンドウ一覧 (アクティブ)
+set-window-option -g window-status-current-format "#[fg=#{@window_active_bg},bg=default]#[fg=#{@status_fg},bg=#{@window_active_bg},bold]#{@window_active_ico}#I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_active_bg},bg=default]"
+## ウィンドウ一覧 (非アクティブ)
+set-window-option -g window-status-format "#{?window_bell_flag,#[fg=black]#[bg=#{@window_bell_bg}]#[blink]#[fg=#{@window_bell_fg}]#[bg=#{@window_bell_bg}]#[blink]#{@window_inactive_ico}#I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_bell_bg}]#[bg=#{@status_bg}]#[noblink],#[fg=#{@window_inactive}]#[bg=default]#[fg=black]#[bg=#{@window_inactive}]  #I:#{=/10/󰇘/;b:pane_current_path}:#W#[fg=#{@window_inactive}]#[bg=default]}"
+
+# ==============================================================================
+# 🖱️ Mouse Context Menu with Quick Keys
+# ==============================================================================
+
+# マウス有効化
+set -g mouse on
+
+# --- 1. 通常時の右クリックメニュー (Root Context) ---
+# 3.0a は display-menu -O (3.2+) / display-popup (3.1+) / run-shell -d (3.1+) 未対応のため代替
+unbind-key -n MouseDown3Pane
+bind-key -n MouseUp3Pane display-menu -x M -y M -T " 󰍽 Context Menu " \
+  "󰌑 Enter"                            n  "send-keys Enter" \
+  "󰼨 Ctrl-P"                           ^  "send-keys C-p" \
+  "󰼧 Ctrl-N"                           v  "send-keys C-n" \
+  "󱊷 Escape"                           e  "send-keys Escape" \
+  "󰅙 Ctrl-C"                           C  "send-keys C-c" \
+  "󰍜 More Keys >"                      k  "display-menu -x M -y M -T \" 󰌌 Soft Keyboard \" \
+    \"󰌒 Tab\" t \"send-keys Tab\" \
+    \"󰌍 Backspace\" b \"send-keys BSpace\" \
+    \"󰆴 Delete\" x \"send-keys DC\" \
+    \"\" \
+    \"󰁝 Up\" k \"send-keys Up\" \
+    \"󰁅 Down\" j \"send-keys Down\" \
+    \"󰁍 Left\" h \"send-keys Left\" \
+    \"󰁔 Right\" l \"send-keys Right\" \
+    \"\" \
+    \"󰞂 PageUp\" u \"send-keys PageUp\" \
+    \"󰞃 PageDown\" d \"send-keys PageDown\" \
+    \"󰜰 Home\" ^ \"send-keys Home\" \
+    \"󰜱 End\" $ \"send-keys End\" \
+    \"\" \
+    \"󰘖 F-Keys...\" f \"display-menu -x M -y M -T \\\" 󰘖 Function Keys \\\" \\\"F1\\\" \\\"\\\" \\\"send-keys F1\\\" \\\"F5\\\" \\\"\\\" \\\"send-keys F5\\\" \\\"F12\\\" \\\"\\\" \\\"send-keys F12\\\"\"" \
+  "" \
+  "󰅍 Paste [#{=20:buffer_sample}...]" p  paste-buffer \
+  "󰖳 Paste from Windows"               P  "run-shell 'bash ~/myworks/rcs/tmux-winpaste.bash #{client_pid} #{pane_id}'" \
+  "" \
+  "󰚩 Toggle Gemini CLI"                y  "send-keys C-y" \
+  "" \
+  "󰉋 yazi 起動"                        z  "if-shell -F '#{m:*sh,#{pane_current_command}}' 'send-keys yazi Enter' 'new-window -c \"#{pane_current_path}\" yazi'" \
+  "󰅖 yazi 終了"                        Z  "if-shell -F '#{==:#{pane_current_command},yazi}' 'send-keys Escape ; run-shell \"sleep 0.3\" ; send-keys Escape ; run-shell \"sleep 0.3\" ; send-keys q' 'display-message \"このペインで yazi は動いていない\"'" \
+  "" \
+  "󰆏 Copy Mode"                        c  copy-mode \
+  "" \
+  "󰤻 Split Pane (↑Horz)"                "-" "split-window -vb -c '#{pane_current_path}'" \
+  "󰤼 Split Pane (󰁍Vert)"                "|" "split-window -hfb -c '#{pane_current_path}'" \
+  "󰤼 Split Pane (Vert󰁔)"                "|" "split-window -hf -c '#{pane_current_path}'" \
+  "" \
+  "󰗽 Logout Window shell"              d  "send-keys C-d"
+
+# --- 2. コピーモード（選択中）の右クリックメニュー ---
+unbind-key -T copy-mode-vi MouseDown3Pane
+bind-key -T copy-mode-vi MouseUp3Pane display-menu -x M -y M -T " 󰆏 Copy Mode " \
+  "󰆏 Copy"              y  "send-keys -X copy-selection-and-cancel" \
+  "󰖳 Copy to host (OSC52)"       Y  "send-keys -X copy-pipe-and-cancel \"tmux load-buffer -w -b osc52 -\"" \
+  "󰖳 Copy to Windows (clip.exe)" W  "send-keys -X copy-pipe-and-cancel \"iconv -c -f utf-8 -t utf-16le | /mnt/c/Windows/System32/clip.exe\"" \
+  "󰃢 Clear"             c  "send-keys -X clear-selection" \
+  "" \
+  "󰅙 Cancel"            q  "send-keys -X cancel"
+
+unbind-key -T copy-mode MouseDown3Pane
+bind-key -T copy-mode MouseUp3Pane display-menu -x M -y M -T " 󰆏 Copy Mode " \
+  "󰆏 Copy"              y  "send-keys -X copy-selection-and-cancel" \
+  "󰖳 Copy to host (OSC52)"       Y  "send-keys -X copy-pipe-and-cancel \"tmux load-buffer -w -b osc52 -\"" \
+  "󰖳 Copy to Windows (clip.exe)" W  "send-keys -X copy-pipe-and-cancel \"iconv -c -f utf-8 -t utf-16le | /mnt/c/Windows/System32/clip.exe\"" \
+  "󰃢 Clear"             c  "send-keys -X clear-selection" \
+  "" \
+  "󰅙 Cancel"            q  "send-keys -X cancel"
+
+# --- 3. ドラッグ終了時の自動コピー無効化 ---
+unbind-key -T copy-mode-vi MouseDragEnd1Pane
+unbind-key -T copy-mode    MouseDragEnd1Pane
+
+# --- 4. ステータスバーの右クリックメニュー (完全廃止) ---
+unbind-key -n MouseDown3Status
+
+# --- 5. ステータスバー左端・右端の左クリックメニュー ---
+# 3.0a は range=user|... 未対応のため、status-left / status-right 全体のクリックで開く
+unbind-key -n MouseDown1StatusLeft
+bind-key -n MouseUp1StatusLeft display-menu -T "#[align=centre] #{session_name} " -t = -x M -y W \
+  " New Window"     w new-window \
+  "" \
+  "󰗽 Detach TMUX"    d detach-client
+
+unbind-key -n MouseDown1StatusRight
+bind-key -n MouseUp1StatusRight run-shell -b 'python3 ~/myworks/rcs/tmux-calendar.py --menu "#{client_name}"'
+```
+
 #### 有名フォント
 Hack と源柔ゴシックを合成したプログラミングフォント 白源 (はくげん／HackGen) https://github.com/yuru7/HackGen/releases Nerd Fonts 合成版: HackGen_NF_v2.10.0.zip
 
