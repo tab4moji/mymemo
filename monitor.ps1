@@ -14,9 +14,12 @@
 #                    D3DKMTからアダプター名を取得して判定。列挙に存在しないLUIDも除外する。
 # - 034: 2026-11-03: 033で除外できなかったため判定を強化。AdapterTypeのSoftwareDeviceビットでも判定。診断用 -Diag を追加。
 # - 035: 2026-11-04: 表示%を1tick(収集1回)単位のSMA4(単純移動平均)に変更。対象はCPU/MEM/GPU/VRAM/NPU/Disk/CAP。温度は平均しない。
+# - 036: 2026-12-24: -Json を追加。描画せず、SMA済みのスナップショットを毎tick 1行のJSONで標準出力へ出す(tmuxのステータス表示用)。
+#                    出力先が閉じたら終了する。
 # 注意: 日本語カウンター名を含むため、UTF-8(BOM付き推奨)で保存すること。
 # 診断: ./monitor.ps1 -Diag でGPUアダプター情報(LUID/種別/名前/温度)を表示して終了する。
-param([switch]$Diag)
+# JSON: ./monitor.ps1 -Json で描画の代わりに毎秒1行のJSONを出し続ける。
+param([switch]$Diag, [switch]$Json)
 
 $script:Esc = [char]27
 $script:SmaWindow = 4   # 表示%の単純移動平均(SMA)の長さ(tick数。1tick = 収集1回 = 約1秒)
@@ -691,6 +694,35 @@ function Invoke-Diag {
     return 0
 }
 
+function Invoke-JsonStream {
+    # 描画せず、SMA済みのスナップショットを1tickごとに1行のJSONで出す。出力先が閉じたら(書き込み例外で)終了する
+    $queue = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
+    $ctl = [hashtable]::Synchronized(@{ Stop = $false; LastError = '' })
+    $collector = $null
+    $out = [Console]::Out
+    try {
+        $collector = Start-Collector $queue $ctl
+        $history = [System.Collections.Generic.List[object]]::new()
+        while ($true) {
+            $updated = $false
+            $item = $null
+            while ($queue.TryDequeue([ref]$item)) {
+                $history.Add($item)
+                if ($history.Count -gt $script:SmaWindow) { $history.RemoveAt(0) }
+                $updated = $true
+            }
+            if ($updated) {
+                $out.WriteLine((ConvertTo-Json (Get-SmaSnapshot $history) -Compress -Depth 5))
+                $out.Flush()
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    } finally {
+        Stop-Collector $ctl $collector
+    }
+    return 0
+}
+
 function Invoke-Monitor {
     $queue = [System.Collections.Concurrent.ConcurrentQueue[object]]::new()
     $ctl = [hashtable]::Synchronized(@{ Stop = $false; LastError = '' })
@@ -772,7 +804,9 @@ try {
             Write-ErrorLine "GPU温度モジュールのコンパイルに失敗(温度は'-'表示): $($_.Exception.Message)"
         }
     }
-    if ($Diag) { $exitCode = Invoke-Diag } else { $exitCode = Invoke-Monitor }
+    if ($Diag) { $exitCode = Invoke-Diag }
+    elseif ($Json) { $exitCode = Invoke-JsonStream }
+    else { $exitCode = Invoke-Monitor }
 } catch {
     Write-ErrorLine "実行エラー: $($_.Exception.Message)"
     $exitCode = 1
