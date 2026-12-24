@@ -16,6 +16,7 @@
 # - 035: 2026-11-04: 表示%を1tick(収集1回)単位のSMA4(単純移動平均)に変更。対象はCPU/MEM/GPU/VRAM/NPU/Disk/CAP。温度は平均しない。
 # - 036: 2026-12-24: -Json を追加。描画せず、SMA済みのスナップショットを毎tick 1行のJSONで標準出力へ出す(tmuxのステータス表示用)。
 #                    出力先が閉じたら終了する。
+# - 037: 2026-12-24: Disk に HasCap(ドライブ文字があり容量が取れたか)を追加。取れないディスクの CAP は '-' 表示。
 # 注意: 日本語カウンター名を含むため、UTF-8(BOM付き推奨)で保存すること。
 # 診断: ./monitor.ps1 -Diag でGPUアダプター情報(LUID/種別/名前/温度)を表示して終了する。
 # JSON: ./monitor.ps1 -Json で描画の代わりに毎秒1行のJSONを出し続ける。
@@ -337,16 +338,16 @@ function Get-DiskArray {
     $keys = $Dict.Keys | Sort-Object { if ($_ -match "^(\d+)") { [int]$matches[1] } else { 0 } }
     foreach ($k in $keys) {
         $usage = [math]::Min(100, [math]::Round($Dict[$k]))
-        $capPct = 0
+        $capPct = 0; $hasCap = $false
         if ($k -match "^(\d+)\s+(.+)$") {
             $size = 0; $free = 0
             foreach ($drv in ($matches[2] -split "\s+")) {
                 $u = $drv.ToUpper()
                 if ($caps.ContainsKey($u)) { $size += $caps[$u].Size; $free += $caps[$u].Free }
             }
-            if ($size -gt 0) { $capPct = [math]::Round((($size - $free) / $size) * 100) }
+            if ($size -gt 0) { $capPct = [math]::Round((($size - $free) / $size) * 100); $hasCap = $true }
         }
-        $arr += @{ Usage = $usage; CapPct = $capPct }
+        $arr += @{ Usage = $usage; CapPct = $capPct; HasCap = $hasCap }   # HasCap: ドライブ文字があり容量が取れた
     }
     return $arr
 }
@@ -514,7 +515,7 @@ function Add-DiskLines {
     }
     for ($i = 0; $i -lt $disks.Count; $i++) {
         $d = $disks[$i]
-        Add-PairLines $Lines $Lo "Disk$i" (New-Bar $d.Usage $Lo.Bw) $(if ($Lo.Combined) { 'CAP.' } else { "CAP.$i" }) (New-Bar $d.CapPct $Lo.Bw)
+        Add-PairLines $Lines $Lo "Disk$i" (New-Bar $d.Usage $Lo.Bw) $(if ($Lo.Combined) { 'CAP.' } else { "CAP.$i" }) $(if ($d.HasCap -eq $false) { New-EmptyBar $Lo.Bw } else { New-Bar $d.CapPct $Lo.Bw })
     }
 }
 
@@ -643,7 +644,7 @@ function Get-SmaSnapshot {
     $cpus = Merge-Series (Get-Column $History 'CPUs') (@($last.CPUs).Count)
     $npus = Merge-Series (Get-Column $History 'NPUs') (@($last.NPUs).Count)
     $gpus = Merge-Records (Get-Column $History 'GPUs') (@($last.GPUs).Count) @('Usage', 'VRAM_MB') @('Temp')
-    $disks = Merge-Records (Get-Column $History 'Disks') (@($last.Disks).Count) @('Usage', 'CapPct') @()
+    $disks = Merge-Records (Get-Column $History 'Disks') (@($last.Disks).Count) @('Usage', 'CapPct') @('HasCap')
     foreach ($g in $gpus) { $g.Usage = ConvertTo-RoundedInt $g.Usage }
     foreach ($d in $disks) {
         $d.Usage = ConvertTo-RoundedInt $d.Usage
