@@ -17,6 +17,8 @@
 # - 036: 2026-12-24: -Json を追加。描画せず、SMA済みのスナップショットを毎tick 1行のJSONで標準出力へ出す(tmuxのステータス表示用)。
 #                    出力先が閉じたら終了する。
 # - 037: 2026-12-24: Disk に HasCap(ドライブ文字があり容量が取れたか)を追加。取れないディスクの CAP は '-' 表示。
+# - 038: 2026-12-24: GPU に VRAM_Total_MB(専用 VRAM の総量。D3DKMT の GETSEGMENTSIZE)を追加し、VRAM% をその総量で出す。
+#                    取れない(0)ときは従来どおり 16GB から見えた最大値までを総量とみなす。
 # 注意: 日本語カウンター名を含むため、UTF-8(BOM付き推奨)で保存すること。
 # 診断: ./monitor.ps1 -Diag でGPUアダプター情報(LUID/種別/名前/温度)を表示して終了する。
 # JSON: ./monitor.ps1 -Json で描画の代わりに毎秒1行のJSONを出し続ける。
@@ -55,6 +57,7 @@ public class D3dGpuMonitor {
     public struct D3DKMT_CLOSEADAPTER { public uint hAdapter; }
 
     public enum KMTQUERYADAPTERINFOTYPE : uint {
+        KMTQAITYPE_GETSEGMENTSIZE = 3,
         KMTQAITYPE_ADAPTERREGISTRYINFO = 8,
         KMTQAITYPE_ADAPTERTYPE = 15,
         KMTQAITYPE_ADAPTERPERFDATA = 62
@@ -82,6 +85,14 @@ public class D3dGpuMonitor {
         public byte PowerStateOverride;
     }
 
+    // D3DKMT_SEGMENTSIZEINFO。DedicatedVideoMemorySize がタスクマネージャーの「専用 GPU メモリ」の総量
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3DKMT_SEGMENTSIZEINFO {
+        public ulong DedicatedVideoMemorySize;
+        public ulong DedicatedSystemMemorySize;
+        public ulong SharedSystemMemorySize;
+    }
+
     [DllImport("gdi32.dll")]
     public static extern int D3DKMTEnumAdapters2(ref D3DKMT_ENUMADAPTERS2 pData);
     [DllImport("gdi32.dll")]
@@ -96,6 +107,28 @@ public class D3dGpuMonitor {
         public string Name { get; set; }
         public uint AdapterType { get; set; }
         public bool TypeOk { get; set; }
+        public ulong DedicatedVram { get; set; }   // バイト。取れなければ 0
+    }
+
+    // 専用 VRAM の総量(バイト)。失敗時は 0
+    static ulong GetDedicatedVram(uint hAdapter) {
+        int size = Marshal.SizeOf(typeof(D3DKMT_SEGMENTSIZEINFO));
+        IntPtr p = Marshal.AllocHGlobal(size);
+        try {
+            Marshal.StructureToPtr(new D3DKMT_SEGMENTSIZEINFO(), p, false);
+            var q = new D3DKMT_QUERYADAPTERINFO {
+                hAdapter = hAdapter,
+                Type = KMTQUERYADAPTERINFOTYPE.KMTQAITYPE_GETSEGMENTSIZE,
+                pPrivateDriverData = p,
+                PrivateDriverDataSize = (uint)size
+            };
+            if (D3DKMTQueryAdapterInfo(ref q) == 0) {
+                return Marshal.PtrToStructure<D3DKMT_SEGMENTSIZEINFO>(p).DedicatedVideoMemorySize;
+            }
+        } finally {
+            Marshal.FreeHGlobal(p);
+        }
+        return 0;
     }
 
     // D3DKMT_ADAPTERTYPE(ビットフィールド)を取得する。bit2 = SoftwareDevice(WARP等)。
@@ -192,7 +225,8 @@ public class D3dGpuMonitor {
                         FanRPM = fan,
                         Name = GetAdapterName(info.hAdapter),
                         AdapterType = adType,
-                        TypeOk = typeOk
+                        TypeOk = typeOk,
+                        DedicatedVram = GetDedicatedVram(info.hAdapter)
                     });
 
                     var closeData = new D3DKMT_CLOSEADAPTER { hAdapter = info.hAdapter };
@@ -299,10 +333,11 @@ function Test-SoftwareGpu {
 
 function Get-GpuArray {
     param($Usage, $Vram)
-    $temps = @{}; $infos = @{}
+    $temps = @{}; $infos = @{}; $totals = @{}
     try {
         foreach ($m in [D3dGpuMonitor]::GetGpuMetrics()) {
             $temps[$m.Luid.ToLower()] = $m.Temperature
+            $totals[$m.Luid.ToLower()] = $m.DedicatedVram
             $infos[$m.Luid.ToLower()] = $m
         }
     } catch {}
@@ -314,7 +349,8 @@ function Get-GpuArray {
         $u = 0; if ($Usage.ContainsKey($k)) { $u = [math]::Min(100, [math]::Round($Usage[$k])) }
         $v = 0; if ($Vram.ContainsKey($k)) { $v = $Vram[$k] }
         $t = 0.0; if ($temps.ContainsKey($k.ToLower())) { $t = $temps[$k.ToLower()] }
-        $arr += @{ Usage = $u; VRAM_MB = [math]::Round($v / 1MB, 1); Temp = $t }
+        $tot = 0.0; if ($totals.ContainsKey($k.ToLower())) { $tot = [double]$totals[$k.ToLower()] }
+        $arr += @{ Usage = $u; VRAM_MB = [math]::Round($v / 1MB, 1); VRAM_Total_MB = [math]::Round($tot / 1MB, 1); Temp = $t }
     }
     return $arr
 }
@@ -482,9 +518,14 @@ function Add-GpuLines {
         $g = $gpus[$i]
         $temp = [double]$g.Temp
         if ($temp -gt 0) { $tStr = '{0,3}°C' -f [int][math]::Round($temp) } else { $tStr = '  -°C' }
-        if (-not $VramCaps.ContainsKey($i)) { $VramCaps[$i] = 16384.0 }
-        if ($g.VRAM_MB -gt $VramCaps[$i]) { $VramCaps[$i] = [double]$g.VRAM_MB }
-        $pct = [math]::Min(100.0, ($g.VRAM_MB / $VramCaps[$i]) * 100.0)
+        $total = [double]$g.VRAM_Total_MB
+        if ($total -le 0) {
+            # 総量が取れないときは 16GB から、見えた最大値まで広げる
+            if (-not $VramCaps.ContainsKey($i)) { $VramCaps[$i] = 16384.0 }
+            if ($g.VRAM_MB -gt $VramCaps[$i]) { $VramCaps[$i] = [double]$g.VRAM_MB }
+            $total = $VramCaps[$i]
+        }
+        $pct = [math]::Min(100.0, ($g.VRAM_MB / $total) * 100.0)
         $uBar = New-Bar $g.Usage $Lo.Bw
         $vBar = New-Bar $pct $Lo.Bw
         if ($Lo.Combined) {
@@ -643,7 +684,7 @@ function Get-SmaSnapshot {
     $last = $History[$History.Count - 1]
     $cpus = Merge-Series (Get-Column $History 'CPUs') (@($last.CPUs).Count)
     $npus = Merge-Series (Get-Column $History 'NPUs') (@($last.NPUs).Count)
-    $gpus = Merge-Records (Get-Column $History 'GPUs') (@($last.GPUs).Count) @('Usage', 'VRAM_MB') @('Temp')
+    $gpus = Merge-Records (Get-Column $History 'GPUs') (@($last.GPUs).Count) @('Usage', 'VRAM_MB') @('Temp', 'VRAM_Total_MB')
     $disks = Merge-Records (Get-Column $History 'Disks') (@($last.Disks).Count) @('Usage', 'CapPct') @('HasCap')
     foreach ($g in $gpus) { $g.Usage = ConvertTo-RoundedInt $g.Usage }
     foreach ($d in $disks) {
@@ -685,7 +726,7 @@ function Invoke-Diag {
     $o.WriteLine('--- D3DKMT adapters ---')
     foreach ($m in [D3dGpuMonitor]::GetGpuMetrics()) {
         $soft = $m.TypeOk -and (($m.AdapterType -band 4) -ne 0)
-        $o.WriteLine(('{0}  typeOk={1} type=0x{2:x} software={3} temp={4} name=[{5}]' -f $m.Luid, $m.TypeOk, $m.AdapterType, $soft, $m.Temperature, $m.Name))
+        $o.WriteLine(('{0}  typeOk={1} type=0x{2:x} software={3} temp={4} vram={5}MB name=[{6}]' -f $m.Luid, $m.TypeOk, $m.AdapterType, $soft, $m.Temperature, [math]::Round($m.DedicatedVram / 1MB), $m.Name))
     }
     $o.WriteLine('--- LUIDs seen in performance counters ---')
     $ids = (Get-Counter -ListSet 'GPU*').PathsWithInstances |
